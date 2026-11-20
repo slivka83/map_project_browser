@@ -3,7 +3,7 @@ import type { CSSProperties, ReactNode } from 'react';
 import * as d3Geo from 'd3-geo';
 import { useAppStore } from '../store/useAppStore';
 import type { ProjectionParams } from '../domain/projection';
-import { GEO_DATA_ERROR, selectMapLayers } from '../domain/geoData';
+import { GEO_DATA_ERROR, hasDrawableFeatures, selectMapLayers } from '../domain/geoData';
 import { useGeoData, useMapProjectionParams } from '../store/selectors';
 import {
   fitProjectionToView,
@@ -117,6 +117,10 @@ export default function Map2D() {
     () => selectMapLayers(geoData, detailedMap),
     [geoData, detailedMap],
   );
+  const mapAvailable = useMemo(
+    () => hasDrawableFeatures(layers.land),
+    [layers.land],
+  );
 
   const { ref, size } = useElementSize();
   const width = size.width || FALLBACK_WIDTH;
@@ -168,7 +172,7 @@ export default function Map2D() {
 
   return (
     <div ref={ref} style={containerStyle}>
-      {layers.land && (
+      {mapAvailable && (
         <svg
           width="100%"
           height="100%"
@@ -215,7 +219,7 @@ export default function Map2D() {
         </svg>
       )}
 
-      {!layers.land && <MapStatus />}
+      {!mapAvailable && <MapStatus />}
 
       <div className="absolute right-3 top-3 z-10 flex items-start gap-1">
         <OverlayButton

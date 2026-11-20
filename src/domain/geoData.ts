@@ -3,7 +3,7 @@
 // enough: 1:50m for the detailed map and 1:110m for the lightweight map/globe.
 
 import { feature } from 'topojson-client';
-import type { Feature, FeatureCollection } from 'geojson';
+import type { Feature, FeatureCollection, Geometry } from 'geojson';
 import type { GeometryObject, Topology } from 'topojson-specification';
 
 export type GeoDataStatus = 'idle' | 'loading' | 'ready' | 'error';
@@ -138,16 +138,21 @@ export async function loadAllGeoData(
   return { data, failed };
 }
 
+/** True when a collection contains at least one feature with geometry. */
+export function hasDrawableFeatures(
+  collection: FeatureCollection<Geometry | null> | null | undefined,
+): boolean {
+  return Boolean(
+    collection &&
+      collection.features.some((item) => item.geometry !== null),
+  );
+}
+
 /** True when at least one resolution provides a non-empty land layer. */
 export function hasGeoLand(data: GeoData | null): boolean {
-  const hasFeatures = (collection: FeatureCollection | null | undefined) =>
-    Boolean(
-      collection &&
-        collection.features.some((item) => item.geometry !== null),
-    );
   return (
-    hasFeatures(data?.detailed?.land) ||
-    hasFeatures(data?.lightweight?.land)
+    hasDrawableFeatures(data?.detailed?.land) ||
+    hasDrawableFeatures(data?.lightweight?.land)
   );
 }
 

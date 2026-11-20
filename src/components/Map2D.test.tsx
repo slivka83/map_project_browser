@@ -173,6 +173,27 @@ describe('Map2D', () => {
     );
   });
 
+  it('does not treat an empty land collection as a drawable map', () => {
+    const empty: FeatureCollection = {
+      type: 'FeatureCollection',
+      features: [],
+    };
+    act(() =>
+      useAppStore.setState({
+        geoData: {
+          detailed: { land: empty, countries: empty },
+          lightweight: null,
+        },
+        geoDataStatus: 'ready',
+      }),
+    );
+    const { container } = render(<Map2D />);
+    expect(container.querySelector('svg[data-map="true"]')).toBeNull();
+    expect(screen.getByTestId('map-status').textContent).toContain(
+      'Геоданные недоступны',
+    );
+  });
+
   it('shows the area-distortion label', () => {
     render(<Map2D />);
     expect(screen.getByTestId('area-distortion-label').textContent).toMatch(

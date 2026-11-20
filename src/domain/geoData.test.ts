@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { Topology } from 'topojson-specification';
 import {
   GEO_SOURCES,
+  hasDrawableFeatures,
   hasGeoLand,
   loadAllGeoData,
   selectGlobeLand,
@@ -111,6 +112,24 @@ describe('geoData', () => {
     expect(result.data.detailed?.countries).not.toBeNull();
     expect(result.data.detailed?.land).toBeNull();
     expect(hasGeoLand(result.data)).toBe(false);
+  });
+
+  it('detects drawable features', () => {
+    expect(hasDrawableFeatures(null)).toBe(false);
+    expect(hasDrawableFeatures(fc())).toBe(false);
+    expect(hasDrawableFeatures(landFc())).toBe(true);
+    expect(
+      hasDrawableFeatures({
+        type: 'FeatureCollection',
+        features: [
+          {
+            type: 'Feature',
+            properties: {},
+            geometry: null,
+          },
+        ],
+      }),
+    ).toBe(false);
   });
 
   it('selects the globe land with a lightweight-first fallback', () => {
