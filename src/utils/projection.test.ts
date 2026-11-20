@@ -243,10 +243,10 @@ describe('getD3Projection', () => {
       for (const distortion of DISTORTIONS) {
         const parallels =
           family === 'conic'
-            ? [10.5, 45, 85]
+            ? [10.5, 45, 60, 85]
             : family === 'azimuthal'
               ? [0, 30, 90]
-              : [0, 30, 85];
+              : [0, 30, 60, 85];
         for (const phiOrigin of parallels) {
           const projection = getD3Projection(
             makeParams({ family, distortion, lambda0: 17, phiOrigin }),

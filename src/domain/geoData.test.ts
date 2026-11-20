@@ -32,6 +32,27 @@ const ok = (payload: unknown = topology) => ({
 
 const fc = (): FeatureCollection => ({ type: 'FeatureCollection', features: [] });
 
+const landFc = (): FeatureCollection => ({
+  type: 'FeatureCollection',
+  features: [
+    {
+      type: 'Feature',
+      properties: {},
+      geometry: {
+        type: 'Polygon',
+        coordinates: [
+          [
+            [0, 0],
+            [1, 0],
+            [1, 1],
+            [0, 0],
+          ],
+        ],
+      },
+    },
+  ],
+});
+
 describe('geoData', () => {
   it('uses two TopoJSON sources, one per resolution', () => {
     expect(GEO_SOURCES.map((source) => source.key)).toEqual([
@@ -96,6 +117,20 @@ describe('geoData', () => {
     const lightweightLand = fc();
     const detailedLand = fc();
 
+    expect(hasGeoLand(null)).toBe(false);
+    expect(
+      hasGeoLand({
+        detailed: { land: fc(), countries: null },
+        lightweight: null,
+      }),
+    ).toBe(false);
+    expect(
+      hasGeoLand({
+        detailed: { land: landFc(), countries: null },
+        lightweight: null,
+      }),
+    ).toBe(true);
+
     expect(selectGlobeLand(null)).toBeNull();
     expect(
       selectGlobeLand({
@@ -151,6 +186,24 @@ describe('geoData', () => {
     expect(selectMapLayers(null, true)).toEqual({
       land: null,
       borders: null,
+    });
+  });
+
+  it('falls back for land and borders independently', () => {
+    const detailedLand = fc();
+    const lightweightBorders = fc();
+    const data = {
+      detailed: { land: detailedLand, countries: null },
+      lightweight: { land: null, countries: lightweightBorders },
+    };
+
+    expect(selectMapLayers(data, true)).toEqual({
+      land: detailedLand,
+      borders: lightweightBorders,
+    });
+    expect(selectMapLayers(data, false)).toEqual({
+      land: detailedLand,
+      borders: lightweightBorders,
     });
   });
 });

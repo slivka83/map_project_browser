@@ -74,6 +74,15 @@ describe('computeTangentBasis', () => {
     }
   });
 
+  it('falls back to the sphere radius for a non-positive radius', () => {
+    expect(computeTangentBasis(10, 20, 0)).toEqual(
+      computeTangentBasis(10, 20, RADIUS),
+    );
+    expect(computeTangentBasis(10, 20, Number.NaN)).toEqual(
+      computeTangentBasis(10, 20, RADIUS),
+    );
+  });
+
   it('keeps east/north/up right-handed', () => {
     const basis = computeTangentBasis(25, 40);
     const crossEN: Vec3 = [

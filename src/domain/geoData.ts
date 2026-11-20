@@ -138,9 +138,17 @@ export async function loadAllGeoData(
   return { data, failed };
 }
 
-/** True when at least one resolution provides a land layer (the map can render). */
+/** True when at least one resolution provides a non-empty land layer. */
 export function hasGeoLand(data: GeoData | null): boolean {
-  return Boolean(data?.detailed?.land || data?.lightweight?.land);
+  const hasFeatures = (collection: FeatureCollection | null | undefined) =>
+    Boolean(
+      collection &&
+        collection.features.some((item) => item.geometry !== null),
+    );
+  return (
+    hasFeatures(data?.detailed?.land) ||
+    hasFeatures(data?.lightweight?.land)
+  );
 }
 
 /** Prefer the lightweight land for the 3D globe; fall back to the detailed one. */

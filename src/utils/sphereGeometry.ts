@@ -56,6 +56,8 @@ export function computeTangentBasis(
   lat: number,
   radius = RADIUS,
 ): TangentBasis {
+  const sphereRadius =
+    Number.isFinite(radius) && radius > 0 ? radius : RADIUS;
   const lonRad = degToRad(lon);
   const latRad = degToRad(lat);
   const sinLon = Math.sin(lonRad);
@@ -65,7 +67,11 @@ export function computeTangentBasis(
 
   const normal: Vec3 = [cosLat * sinLon, sinLat, cosLat * cosLon];
   return {
-    center: [normal[0] * radius, normal[1] * radius, normal[2] * radius],
+    center: [
+      normal[0] * sphereRadius,
+      normal[1] * sphereRadius,
+      normal[2] * sphereRadius,
+    ],
     normal,
     east: [cosLon, 0, -sinLon],
     north: [-sinLat * sinLon, cosLat, -sinLat * cosLon],
