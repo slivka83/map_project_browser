@@ -1,78 +1,114 @@
 import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { CSSProperties } from 'react';
 import * as d3Geo from 'd3-geo';
-import type { FeatureCollection } from 'geojson';
 import { useAppStore } from '../store/useAppStore';
-import { useProjectionParams } from '../store/selectors';
-import { getD3Projection, fitProjectionToView, computeAreaDistortion } from '../utils/projectionMapper';
+import type { ProjectionParams } from '../store/useAppStore';
+import { useGeoData, useMapProjectionParams } from '../store/selectors';
+import {
+  computeAreaDistortion,
+  fitProjectionToView,
+  getD3Projection,
+  makeFitTarget,
+} from '../utils/projectionMapper';
 import { computeTissotCircles } from '../utils/tissot';
-import { NEON_BLUE, NEON_ORANGE, BG, NEON_BLUE_LINE, NEON_ORANGE_SOFT } from '../constants/designTokens';
+import {
+  BG,
+  GRATICULE,
+  NEON_BLUE,
+  NEON_BLUE_LINE,
+  NEON_ORANGE,
+  NEON_ORANGE_SOFT,
+  NEON_YELLOW,
+} from '../constants/designTokens';
 import { iconBtnPlain, iconGlow } from './ui/styles';
 import { TissotIcon, BorderIcon, DetailIcon } from './ui/icons';
-import { FIT_MARGIN } from '../constants/geometry';
 
 function useElementSize() {
   const ref = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({ width: 0, height: 0 });
 
   useLayoutEffect(() => {
-    const el = ref.current;
-    if (!el) return;
-    const update = () => setSize({ width: el.clientWidth, height: el.clientHeight });
+    const element = ref.current;
+    if (!element) return;
+
+    const update = () =>
+      setSize({ width: element.clientWidth, height: element.clientHeight });
     update();
-    const ro = new ResizeObserver(update);
-    ro.observe(el);
-    return () => ro.disconnect();
+
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(update);
+    observer.observe(element);
+    return () => observer.disconnect();
   }, []);
 
   return { ref, size };
 }
 
+const containerStyle: CSSProperties = {
+  position: 'relative',
+  width: '100%',
+  height: '100%',
+  background: BG,
+};
+
+function formatDistortion(value: number): string {
+  if (!Number.isFinite(value) || value < 0.5) return '0';
+  if (value < 10) return value.toFixed(1);
+  return String(Math.round(value));
+}
+
 export default function Map2D() {
-  const { family, distortion, lambda0, phiOrigin, scaleFactor, falseEasting, falseNorthing } = useProjectionParams();
+  const mapView = useMapProjectionParams();
+  const { geoJsonData, land50GeoJson, countriesGeoJson, countries110GeoJson } =
+    useGeoData();
   const showTissot = useAppStore((s) => s.showTissot);
   const setShowTissot = useAppStore((s) => s.setShowTissot);
   const showBorders = useAppStore((s) => s.showBorders);
   const setShowBorders = useAppStore((s) => s.setShowBorders);
   const detailedMap = useAppStore((s) => s.detailedMap);
   const setDetailedMap = useAppStore((s) => s.setDetailedMap);
-  const land50GeoJson = useAppStore((s) => s.land50GeoJson);
-  const countriesGeoJson = useAppStore((s) => s.countriesGeoJson);
-  const countries110GeoJson = useAppStore((s) => s.countries110GeoJson);
-  const geoJsonData = useAppStore((s) => s.geoJsonData);
+  const geoDataStatus = useAppStore((s) => s.geoDataStatus);
+  const geoDataError = useAppStore((s) => s.geoDataError);
+  const loadGeoData = useAppStore((s) => s.loadGeoData);
 
-  // Detailed 2D map (50m land + 50m country borders) when enabled; otherwise the
-  // lightweight 110m land shared with the 3D globe, drawn with 110m borders.
-  // If the detailed 50m land failed to load, fall back to the lightweight 110m
-  // land so enabling "Детализация карты" never blanks the whole map.
+  // Detailed 2D map (50m land + 50m borders) when enabled; otherwise the
+  // lightweight 110m land shared with the 3D globe. If a 50m dataset failed to
+  // load, fall back to its 110m counterpart instead of blanking the map.
   const baseLand = detailedMap ? (land50GeoJson ?? geoJsonData) : geoJsonData;
-  const borders = detailedMap ? (countriesGeoJson ?? countries110GeoJson) : countries110GeoJson;
+  const borders = detailedMap
+    ? (countriesGeoJson ?? countries110GeoJson)
+    : countries110GeoJson;
 
   const { ref, size } = useElementSize();
   const width = size.width || 800;
   const height = size.height || 600;
 
-  const pathGenerator = useMemo(() => {
-    const proj = getD3Projection({
-      family,
-      distortion,
-      lambda0,
-      phiOrigin,
-      scaleFactor,
-      falseEasting,
-      falseNorthing,
-    });
-    // Fit the whole globe into the viewport so the map always fills the
-    // available area regardless of the chosen projection (small uniform margin).
-    fitProjectionToView(proj, width, height, scaleFactor, FIT_MARGIN);
-    return d3Geo.geoPath().projection(proj);
-  }, [family, distortion, lambda0, phiOrigin, scaleFactor, falseEasting, falseNorthing, width, height]);
+  // The 2D map's maths does not depend on scaleFactor (3D immersion only), so
+  // keep it out of every heavy memo to avoid re-running D3 on that slider.
+  const mapParams = useMemo<ProjectionParams>(
+    () => ({ ...mapView, scaleFactor: 1 }),
+    [mapView],
+  );
 
-  const graticulePath = useMemo(() => pathGenerator(d3Geo.geoGraticule10()) ?? '', [pathGenerator]);
+  const pathGenerator = useMemo(() => {
+    const projection = getD3Projection(mapParams);
+    fitProjectionToView(
+      projection,
+      width,
+      height,
+      makeFitTarget(mapParams),
+    );
+    return d3Geo.geoPath().projection(projection);
+  }, [mapParams, width, height]);
+
+  const graticulePath = useMemo(
+    () => pathGenerator(d3Geo.geoGraticule10()) ?? '',
+    [pathGenerator],
+  );
 
   const areaDistortion = useMemo(
-    () => computeAreaDistortion({ family, distortion, lambda0, phiOrigin, scaleFactor, falseEasting, falseNorthing }),
-    [family, distortion, lambda0, phiOrigin, scaleFactor, falseEasting, falseNorthing],
+    () => computeAreaDistortion(mapParams),
+    [mapParams],
   );
 
   const tissotCircles = useMemo(
@@ -80,16 +116,26 @@ export default function Map2D() {
     [showTissot],
   );
 
-  const containerStyle: CSSProperties = {
-    position: 'relative',
-    width: '100%',
-    height: '100%',
-    background: BG,
-  };
+  const landPaths = useMemo(() => {
+    if (!baseLand) return [];
+    return baseLand.features.map((feature) => pathGenerator(feature) ?? '');
+  }, [baseLand, pathGenerator]);
+
+  const borderPaths = useMemo(() => {
+    if (!showBorders || !borders) return [];
+    return borders.features.map((feature) => pathGenerator(feature) ?? '');
+  }, [borders, showBorders, pathGenerator]);
+
+  const tissotPaths = useMemo(
+    () => tissotCircles.map((circle) => pathGenerator(circle) ?? ''),
+    [tissotCircles, pathGenerator],
+  );
+
+  const mapAvailable = baseLand !== null;
 
   return (
     <div ref={ref} style={containerStyle}>
-      {baseLand && (
+      {mapAvailable && (
         <svg
           width="100%"
           height="100%"
@@ -98,79 +144,114 @@ export default function Map2D() {
           data-map="true"
           style={{ display: 'block' }}
         >
-          <path d={graticulePath} fill="none" stroke="#334155" strokeWidth={0.5} />
-          {(baseLand as FeatureCollection).features.map((feature, i) => (
+          <path d={graticulePath} fill="none" stroke={GRATICULE} strokeWidth={0.5} />
+          {landPaths.map((d, index) => (
             <path
-              key={i}
-              d={pathGenerator(feature) ?? ''}
+              key={`land-${index}`}
+              d={d}
               fill={BG}
               stroke={NEON_BLUE}
               strokeWidth={1}
             />
           ))}
-          {showBorders &&
-            borders &&
-            (borders as FeatureCollection).features.map((feature, i) => (
-              <path
-                key={`border-${i}`}
-                d={pathGenerator(feature) ?? ''}
-                fill="none"
-                stroke={NEON_BLUE_LINE}
-                strokeWidth={0.6}
-              />
-            ))}
-          {tissotCircles.map((circle, i) => (
+          {borderPaths.map((d, index) => (
             <path
-              key={`tissot-${i}`}
-              d={pathGenerator(circle) ?? ''}
+              key={`border-${index}`}
+              d={d}
+              fill="none"
+              stroke={NEON_BLUE_LINE}
+              strokeWidth={0.6}
+            />
+          ))}
+          {tissotPaths.map((d, index) => (
+            <path
+              key={`tissot-${index}`}
+              d={d}
               fill={NEON_ORANGE_SOFT}
               stroke={NEON_ORANGE}
+              strokeWidth={0.8}
             />
           ))}
         </svg>
       )}
-      <div className="absolute right-3 top-3 z-10 flex gap-1 items-start">
+
+      {!mapAvailable && (
+        <div
+          data-testid="map-status"
+          className="absolute inset-0 flex flex-col items-center justify-center gap-2 text-center text-[12px] text-gray-400"
+        >
+          {geoDataStatus === 'error' ? (
+            <>
+              <span>{geoDataError ?? 'Не удалось загрузить геоданные'}</span>
+              <button
+                type="button"
+                onClick={() => void loadGeoData()}
+                className="rounded border border-neon-blue/50 px-3 py-1 text-neon-blue transition hover:bg-neon-blue/10"
+              >
+                Повторить
+              </button>
+            </>
+          ) : geoDataStatus === 'ready' ? (
+            <span>Геоданные недоступны</span>
+          ) : (
+            <span>Загрузка карты…</span>
+          )}
+        </div>
+      )}
+
+      <div className="absolute right-3 top-3 z-10 flex items-start gap-1">
         <button
+          type="button"
           title="Индикатрисы Тиссо"
           aria-label="Индикатрисы Тиссо"
+          aria-pressed={showTissot}
           onClick={() => setShowTissot(!showTissot)}
           className={iconBtnPlain}
-          style={{ color: showTissot ? '#00e5ff' : undefined, filter: iconGlow(showTissot) }}
+          style={{
+            color: showTissot ? NEON_BLUE : undefined,
+            filter: iconGlow(showTissot),
+          }}
         >
           <TissotIcon />
         </button>
         <button
+          type="button"
           title="Детализация карты"
           aria-label="Детализация карты"
+          aria-pressed={detailedMap}
           onClick={() => setDetailedMap(!detailedMap)}
           className={iconBtnPlain}
-          style={{ color: detailedMap ? '#00e5ff' : undefined, filter: iconGlow(detailedMap) }}
+          style={{
+            color: detailedMap ? NEON_BLUE : undefined,
+            filter: iconGlow(detailedMap),
+          }}
         >
           <DetailIcon />
         </button>
         <button
+          type="button"
           title="Границы стран"
           aria-label="Границы стран"
+          aria-pressed={showBorders}
           onClick={() => setShowBorders(!showBorders)}
           className={iconBtnPlain}
-          style={{ color: showBorders ? '#00e5ff' : undefined, filter: iconGlow(showBorders) }}
+          style={{
+            color: showBorders ? NEON_BLUE : undefined,
+            filter: iconGlow(showBorders),
+          }}
         >
           <BorderIcon />
         </button>
       </div>
+
       <div
         data-testid="area-distortion-label"
-        className="absolute right-2 bottom-2 z-10 rounded border border-white/10 bg-white/5 px-2 py-1 text-[11px] text-gray-300 backdrop-blur-md"
-        title="Средневзвешенное искажение площадей при текущих настройках"
+        className="absolute bottom-2 right-2 z-10 rounded border border-white/10 bg-white/5 px-2 py-1 text-[11px] text-gray-300 backdrop-blur-md"
+        title="Средневзвешенное искажение площадей в видимой области при текущих настройках"
       >
         Искажение площади:{' '}
-        <span className="text-[#ffe600]">{formatDistortion(areaDistortion)}</span>%
+        <span style={{ color: NEON_YELLOW }}>{formatDistortion(areaDistortion)}</span>%
       </div>
     </div>
   );
-}
-
-function formatDistortion(value: number): string {
-  const v = Number.isFinite(value) ? value : 0;
-  return Math.round(v).toString();
 }

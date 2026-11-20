@@ -1,23 +1,28 @@
-import type { ProjectionFamily, DistortionModel } from '../../store/useAppStore';
+import type { DistortionModel, ProjectionFamily } from '../../store/useAppStore';
 
 // Single source for the Russian family / distortion labels, shared by the
-// ControlPanel option lists and the EpsgCatalog table headers.
-export const FAMILY_OPTIONS: { value: ProjectionFamily; label: string }[] = [
-  { value: 'cylindrical', label: 'Цилиндрическая' },
-  { value: 'conic', label: 'Коническая' },
-  { value: 'azimuthal', label: 'Азимутальная' },
-];
+// ControlPanel option lists and the EpsgCatalog table/filters.
+export const FAMILY_LABEL: Record<ProjectionFamily, string> = {
+  cylindrical: 'Цилиндрическая',
+  conic: 'Коническая',
+  azimuthal: 'Азимутальная',
+};
 
-export const DISTORTION_OPTIONS: { value: DistortionModel; label: string }[] = [
-  { value: 'conformal', label: 'Равноугольная' },
-  { value: 'equalArea', label: 'Равновеликая' },
-  { value: 'equidistant', label: 'Равнопромежуточная' },
-];
+export const DISTORTION_LABEL: Record<DistortionModel, string> = {
+  conformal: 'Равноугольная',
+  equalArea: 'Равновеликая',
+  equidistant: 'Равнопромежуточная',
+};
 
-export const FAMILY_LABEL: Record<ProjectionFamily, string> = Object.fromEntries(
-  FAMILY_OPTIONS.map((o) => [o.value, o.label]),
-) as Record<ProjectionFamily, string>;
+export interface LabeledOption<T extends string> {
+  value: T;
+  label: string;
+}
 
-export const DISTORTION_LABEL: Record<DistortionModel, string> = Object.fromEntries(
-  DISTORTION_OPTIONS.map((o) => [o.value, o.label]),
-) as Record<DistortionModel, string>;
+export const FAMILY_OPTIONS: LabeledOption<ProjectionFamily>[] = (
+  Object.keys(FAMILY_LABEL) as ProjectionFamily[]
+).map((value) => ({ value, label: FAMILY_LABEL[value] }));
+
+export const DISTORTION_OPTIONS: LabeledOption<DistortionModel>[] = (
+  Object.keys(DISTORTION_LABEL) as DistortionModel[]
+).map((value) => ({ value, label: DISTORTION_LABEL[value] }));

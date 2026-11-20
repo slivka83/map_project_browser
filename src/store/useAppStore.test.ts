@@ -1,169 +1,115 @@
-import { describe, it, expect, beforeEach, vi } from 'vitest';
-import { useAppStore, type ProjectionFamily, type DistortionModel } from './useAppStore';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  DEFAULT_DISTORTION,
+  defaultParamsForFamily,
+  useAppStore,
+  type DistortionModel,
+  type ProjectionFamily,
+} from './useAppStore';
 import type { Topology } from 'topojson-specification';
+
+const topology = {
+  type: 'Topology',
+  transform: { scale: [1, 1], translate: [0, 0] },
+  objects: {
+    land: {
+      type: 'GeometryCollection',
+      geometries: [{ type: 'Polygon', arcs: [[0]] }],
+    },
+    countries: {
+      type: 'GeometryCollection',
+      geometries: [{ type: 'Polygon', arcs: [[0]] }],
+    },
+  },
+  arcs: [[[0, 0], [1, 0], [1, 1], [0, 1], [0, 0]]],
+} as unknown as Topology;
+
+const okResponse = () => ({
+  ok: true,
+  json: () => Promise.resolve(topology),
+});
 
 describe('useAppStore', () => {
   beforeEach(() => {
     useAppStore.setState({
-      family: 'cylindrical',
-      distortion: 'conformal',
-      lambda0: 0,
-      phiOrigin: 0,
-      scaleFactor: 1,
-      falseEasting: 0,
-      falseNorthing: 0,
+      ...defaultParamsForFamily('cylindrical'),
       showTissot: false,
       showBorders: false,
+      detailedMap: false,
       geoJsonData: null,
       land50GeoJson: null,
       countriesGeoJson: null,
-      detailedMap: false,
+      countries110GeoJson: null,
+      geoDataStatus: 'idle',
+      geoDataError: null,
     });
   });
 
-  it('has the default values from the spec', () => {
-    const s = useAppStore.getState();
-    expect(s.family).toBe('cylindrical');
-    expect(s.distortion).toBe('conformal');
-    expect(s.lambda0).toBe(0);
-    expect(s.phiOrigin).toBe(0);
-    expect(s.scaleFactor).toBe(1);
-    expect(s.falseEasting).toBe(0);
-    expect(s.falseNorthing).toBe(0);
-    expect(s.showTissot).toBe(false);
-    expect(s.showBorders).toBe(false);
-    expect(s.detailedMap).toBe(false);
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
   });
 
-  it('changes a single parameter via setParam (spec §9.1)', () => {
+  it('has the documented defaults', () => {
+    const state = useAppStore.getState();
+    expect(state.family).toBe('cylindrical');
+    expect(state.distortion).toBe('conformal');
+    expect(state.lambda0).toBe(0);
+    expect(state.phiOrigin).toBe(0);
+    expect(state.scaleFactor).toBe(1);
+    expect(state.showTissot).toBe(false);
+    expect(state.showBorders).toBe(false);
+    expect(state.detailedMap).toBe(false);
+    expect(state.geoDataStatus).toBe('idle');
+    expect(state.geoDataError).toBeNull();
+  });
+
+  it('exports the family-default distortions', () => {
+    expect(DEFAULT_DISTORTION).toEqual({
+      cylindrical: 'conformal',
+      conic: 'equidistant',
+      azimuthal: 'equalArea',
+    });
+    expect(defaultParamsForFamily('conic').distortion).toBe('equidistant');
+  });
+
+  it('changes numeric parameters via setParam', () => {
     const store = useAppStore.getState();
     store.setParam('lambda0', 90);
-    store.setParam('family', 'azimuthal');
-    const s = useAppStore.getState();
-    expect(s.lambda0).toBe(90);
-    expect(s.family).toBe('azimuthal');
-    // unrelated params untouched
-    expect(s.distortion).toBe('conformal');
-    expect(s.phiOrigin).toBe(0);
-    expect(s.showTissot).toBe(false);
+    store.setParam('phiOrigin', -45);
+    store.setParam('scaleFactor', 1.05);
+    const state = useAppStore.getState();
+    expect(state.lambda0).toBe(90);
+    expect(state.phiOrigin).toBe(-45);
+    expect(state.scaleFactor).toBe(1.05);
+    expect(state.family).toBe('cylindrical');
   });
 
-  it('applies a preset, overwriting several fields at once (spec §9.1)', () => {
+  it('changes the distortion without touching the family or other params', () => {
+    useAppStore.setState({ family: 'conic', lambda0: 30 });
+    useAppStore.getState().setDistortion('equalArea');
+    const state = useAppStore.getState();
+    expect(state.distortion).toBe('equalArea');
+    expect(state.family).toBe('conic');
+    expect(state.lambda0).toBe(30);
+  });
+
+  it('applies a preset, overwriting several fields at once', () => {
     const preset = {
       family: 'azimuthal' as const,
       distortion: 'conformal' as const,
       lambda0: 45,
       phiOrigin: 30,
       scaleFactor: 1.05,
-      falseEasting: 100,
-      falseNorthing: -50,
     };
     useAppStore.getState().applyPreset(preset);
-    const s = useAppStore.getState();
-    expect(s.family).toBe('azimuthal');
-    expect(s.distortion).toBe('conformal');
-    expect(s.lambda0).toBe(45);
-    expect(s.phiOrigin).toBe(30);
-    expect(s.scaleFactor).toBe(1.05);
-    expect(s.falseEasting).toBe(100);
-    expect(s.falseNorthing).toBe(-50);
-    // UI flags preserved
-    expect(s.showTissot).toBe(false);
-  });
-
-  it('toggles showTissot via setShowTissot', () => {
-    useAppStore.getState().setShowTissot(true);
-    expect(useAppStore.getState().showTissot).toBe(true);
-    useAppStore.getState().setShowTissot(false);
-    expect(useAppStore.getState().showTissot).toBe(false);
-  });
-
-  it('toggles showBorders via setShowBorders', () => {
-    useAppStore.getState().setShowBorders(false);
-    expect(useAppStore.getState().showBorders).toBe(false);
-    useAppStore.getState().setShowBorders(true);
-    expect(useAppStore.getState().showBorders).toBe(true);
-  });
-
-  it('toggles detailedMap via setDetailedMap', () => {
-    useAppStore.getState().setDetailedMap(false);
-    expect(useAppStore.getState().detailedMap).toBe(false);
-    useAppStore.getState().setDetailedMap(true);
-    expect(useAppStore.getState().detailedMap).toBe(true);
-  });
-
-  it('sets the family default distortion via setFamily', () => {
-    const cases: [ProjectionFamily, DistortionModel][] = [
-      ['cylindrical', 'conformal'],
-      ['conic', 'equidistant'],
-      ['azimuthal', 'equalArea'],
-    ];
-    for (const [family, distortion] of cases) {
-      useAppStore.setState({ family: 'cylindrical', distortion: 'equalArea', lambda0: 90, phiOrigin: 45, scaleFactor: 1.1, falseEasting: 100, falseNorthing: -50 });
-      useAppStore.getState().setFamily(family);
-      const s = useAppStore.getState();
-      expect(s.family).toBe(family);
-      expect(s.distortion).toBe(distortion);
-      // other params reset to defaults
-      expect(s.lambda0).toBe(0);
-      expect(s.phiOrigin).toBe(0);
-      expect(s.scaleFactor).toBe(1);
-      expect(s.falseEasting).toBe(0);
-      expect(s.falseNorthing).toBe(0);
-    }
-  });
-
-  it('resetParams restores the current family defaults', () => {
-    useAppStore.setState({ family: 'conic', distortion: 'conformal', lambda0: 90, phiOrigin: 45, scaleFactor: 1.1 });
-    useAppStore.getState().resetParams();
-    const s = useAppStore.getState();
-    expect(s.distortion).toBe('equidistant');
-    expect(s.lambda0).toBe(0);
-    expect(s.phiOrigin).toBe(0);
-    expect(s.scaleFactor).toBe(1);
-    // family preserved
-    expect(s.family).toBe('conic');
-  });
-
-  it('loadGeoData fetches the topojson and stores a FeatureCollection', async () => {
-    const topology = {
-      type: 'Topology',
-      transform: { scale: [1, 1], translate: [0, 0] },
-      objects: {
-        land: {
-          type: 'GeometryCollection',
-          geometries: [{ type: 'Polygon', arcs: [[0]] }],
-        },
-        countries: {
-          type: 'GeometryCollection',
-          geometries: [{ type: 'Polygon', arcs: [[0]] }],
-        },
-      },
-      arcs: [[[0, 0], [1, 0], [1, 1], [0, 1], [0, 0]]],
-    } as unknown as Topology;
-
-    vi.stubGlobal(
-      'fetch',
-      vi.fn().mockResolvedValue({ ok: true, json: () => Promise.resolve(topology) }),
-    );
-
-    await useAppStore.getState().loadGeoData();
-    const data = useAppStore.getState().geoJsonData;
-    const land50 = useAppStore.getState().land50GeoJson;
-    const countries = useAppStore.getState().countriesGeoJson;
-
-    expect(data).not.toBeNull();
-    expect(data?.type).toBe('FeatureCollection');
-    expect(Array.isArray(data?.features)).toBe(true);
-    expect((data?.features.length ?? 0)).toBeGreaterThan(0);
-
-    expect(land50).not.toBeNull();
-    expect(land50?.type).toBe('FeatureCollection');
-    expect(countries).not.toBeNull();
-    expect(Array.isArray(countries?.features)).toBe(true);
-    expect((countries?.features.length ?? 0)).toBeGreaterThan(0);
-
-    vi.unstubAllGlobals();
+    const state = useAppStore.getState();
+    expect(state.family).toBe('azimuthal');
+    expect(state.distortion).toBe('conformal');
+    expect(state.lambda0).toBe(45);
+    expect(state.phiOrigin).toBe(30);
+    expect(state.scaleFactor).toBe(1.05);
+    expect(state.showTissot).toBe(false);
   });
 
   it('applyPreset merges partial fields and preserves the rest', () => {
@@ -173,100 +119,164 @@ describe('useAppStore', () => {
       lambda0: 90,
       phiOrigin: 45,
       scaleFactor: 1.1,
-      falseEasting: 100,
-      falseNorthing: -50,
     });
     useAppStore.getState().applyPreset({ lambda0: 10 });
-    const s = useAppStore.getState();
-    expect(s.lambda0).toBe(10);
-    // unspecified fields untouched
-    expect(s.family).toBe('conic');
-    expect(s.distortion).toBe('equidistant');
-    expect(s.phiOrigin).toBe(45);
-    expect(s.scaleFactor).toBe(1.1);
-    expect(s.falseEasting).toBe(100);
-    expect(s.falseNorthing).toBe(-50);
+    const state = useAppStore.getState();
+    expect(state.lambda0).toBe(10);
+    expect(state.family).toBe('conic');
+    expect(state.distortion).toBe('equidistant');
+    expect(state.phiOrigin).toBe(45);
+    expect(state.scaleFactor).toBe(1.1);
   });
 
-  it('applyPreset can override distortion independently of family', () => {
-    useAppStore.getState().applyPreset({ family: 'azimuthal', distortion: 'conformal' });
-    const s = useAppStore.getState();
-    expect(s.family).toBe('azimuthal');
-    expect(s.distortion).toBe('conformal');
+  it('toggles the 2D overlays', () => {
+    useAppStore.getState().setShowTissot(true);
+    useAppStore.getState().setShowBorders(true);
+    useAppStore.getState().setDetailedMap(true);
+    const state = useAppStore.getState();
+    expect(state.showTissot).toBe(true);
+    expect(state.showBorders).toBe(true);
+    expect(state.detailedMap).toBe(true);
+
+    useAppStore.getState().setShowTissot(false);
+    useAppStore.getState().setShowBorders(false);
+    useAppStore.getState().setDetailedMap(false);
+    expect(useAppStore.getState().showTissot).toBe(false);
+    expect(useAppStore.getState().showBorders).toBe(false);
+    expect(useAppStore.getState().detailedMap).toBe(false);
   });
 
-  it('setFamily resets projection params but preserves UI flags', () => {
-    useAppStore.setState({ showTissot: true, showBorders: true, detailedMap: true });
-    useAppStore.getState().setFamily('conic');
-    const s = useAppStore.getState();
-    expect(s.family).toBe('conic');
-    expect(s.distortion).toBe('equidistant');
-    expect(s.lambda0).toBe(0);
-    expect(s.falseEasting).toBe(0);
-    expect(s.showTissot).toBe(true);
-    expect(s.showBorders).toBe(true);
-    expect(s.detailedMap).toBe(true);
+  it('setFamily resets params to the family defaults and preserves UI flags', () => {
+    useAppStore.setState({
+      showTissot: true,
+      showBorders: true,
+      detailedMap: true,
+      lambda0: 90,
+      phiOrigin: 45,
+      scaleFactor: 1.1,
+    });
+    const cases: [ProjectionFamily, DistortionModel][] = [
+      ['cylindrical', 'conformal'],
+      ['conic', 'equidistant'],
+      ['azimuthal', 'equalArea'],
+    ];
+    for (const [family, distortion] of cases) {
+      useAppStore.getState().setFamily(family);
+      const state = useAppStore.getState();
+      expect(state.family).toBe(family);
+      expect(state.distortion).toBe(distortion);
+      expect(state.lambda0).toBe(0);
+      expect(state.phiOrigin).toBe(0);
+      expect(state.scaleFactor).toBe(1);
+    }
+    expect(useAppStore.getState().showTissot).toBe(true);
+    expect(useAppStore.getState().showBorders).toBe(true);
+    expect(useAppStore.getState().detailedMap).toBe(true);
   });
 
-  it('resetParams preserves UI flags', () => {
+  it('resetParams restores the current family defaults', () => {
     useAppStore.setState({
       family: 'conic',
       distortion: 'conformal',
       lambda0: 90,
       phiOrigin: 45,
+      scaleFactor: 1.1,
       showTissot: true,
-      showBorders: true,
-      detailedMap: true,
     });
     useAppStore.getState().resetParams();
-    const s = useAppStore.getState();
-    expect(s.lambda0).toBe(0);
-    expect(s.family).toBe('conic');
-    expect(s.showTissot).toBe(true);
-    expect(s.showBorders).toBe(true);
-    expect(s.detailedMap).toBe(true);
+    const state = useAppStore.getState();
+    expect(state.family).toBe('conic');
+    expect(state.distortion).toBe('equidistant');
+    expect(state.lambda0).toBe(0);
+    expect(state.phiOrigin).toBe(0);
+    expect(state.scaleFactor).toBe(1);
+    expect(state.showTissot).toBe(true);
   });
 
-  it('loadGeoData isolates a single failed fetch and keeps the others', async () => {
-    const topology = {
-      type: 'Topology',
-      transform: { scale: [1, 1], translate: [0, 0] },
-      objects: {
-        land: { type: 'GeometryCollection', geometries: [{ type: 'Polygon', arcs: [[0]] }] },
-        countries: { type: 'GeometryCollection', geometries: [{ type: 'Polygon', arcs: [[0]] }] },
-      },
-      arcs: [[[0, 0], [1, 0], [1, 1], [0, 1], [0, 0]]],
-    } as unknown as Topology;
+  it('loadGeoData loads all four datasets and marks the status ready', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(okResponse());
+    vi.stubGlobal('fetch', fetchMock);
 
+    await useAppStore.getState().loadGeoData();
+    const state = useAppStore.getState();
+
+    expect(fetchMock).toHaveBeenCalledTimes(4);
+    expect(state.geoDataStatus).toBe('ready');
+    expect(state.geoDataError).toBeNull();
+    for (const dataset of [
+      state.geoJsonData,
+      state.land50GeoJson,
+      state.countriesGeoJson,
+      state.countries110GeoJson,
+    ]) {
+      expect(dataset).not.toBeNull();
+      expect(dataset?.type).toBe('FeatureCollection');
+      expect((dataset?.features.length ?? 0)).toBeGreaterThan(0);
+    }
+  });
+
+  it('isolates a single failed dataset and keeps the others', async () => {
     vi.stubGlobal(
       'fetch',
-      vi.fn((url: string) => {
-        if (url === '/countries-50m.json') {
-          return Promise.resolve({ ok: false, status: 404, json: () => Promise.resolve({}) });
-        }
-        return Promise.resolve({ ok: true, json: () => Promise.resolve(topology) });
-      }),
+      vi.fn((url: string) =>
+        url === '/countries-50m.json'
+          ? Promise.resolve({ ok: false, status: 404, json: () => Promise.resolve({}) })
+          : Promise.resolve(okResponse()),
+      ),
     );
 
     await useAppStore.getState().loadGeoData();
-    const s = useAppStore.getState();
-    expect(s.geoJsonData).not.toBeNull();
-    expect(s.land50GeoJson).not.toBeNull();
-    expect(s.countries110GeoJson).not.toBeNull();
-    // the 50m borders failed -> null, but the rest still loaded
-    expect(s.countriesGeoJson).toBeNull();
-
-    vi.unstubAllGlobals();
+    const state = useAppStore.getState();
+    expect(state.geoDataStatus).toBe('ready');
+    expect(state.geoJsonData).not.toBeNull();
+    expect(state.land50GeoJson).not.toBeNull();
+    expect(state.countries110GeoJson).not.toBeNull();
+    expect(state.countriesGeoJson).toBeNull();
   });
 
-  it('loadGeoData sets every dataset to null when all fetches fail', async () => {
+  it('marks the status as error when every dataset fails', async () => {
     vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('network down')));
     await useAppStore.getState().loadGeoData();
-    const s = useAppStore.getState();
-    expect(s.geoJsonData).toBeNull();
-    expect(s.land50GeoJson).toBeNull();
-    expect(s.countriesGeoJson).toBeNull();
-    expect(s.countries110GeoJson).toBeNull();
-    vi.unstubAllGlobals();
+    const state = useAppStore.getState();
+    expect(state.geoDataStatus).toBe('error');
+    expect(state.geoDataError).toBeTruthy();
+    expect(state.geoJsonData).toBeNull();
+    expect(state.land50GeoJson).toBeNull();
+    expect(state.countriesGeoJson).toBeNull();
+    expect(state.countries110GeoJson).toBeNull();
+  });
+
+  it('does not start a second load while one is in flight', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(okResponse());
+    vi.stubGlobal('fetch', fetchMock);
+
+    const first = useAppStore.getState().loadGeoData();
+    const second = useAppStore.getState().loadGeoData();
+    await Promise.all([first, second]);
+
+    expect(fetchMock).toHaveBeenCalledTimes(4);
+    expect(useAppStore.getState().geoDataStatus).toBe('ready');
+  });
+
+  it('does not reload an already ready dataset', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(okResponse());
+    vi.stubGlobal('fetch', fetchMock);
+
+    await useAppStore.getState().loadGeoData();
+    await useAppStore.getState().loadGeoData();
+    expect(fetchMock).toHaveBeenCalledTimes(4);
+  });
+
+  it('allows a retry after an error', async () => {
+    const fetchMock = vi.fn().mockRejectedValue(new Error('offline'));
+    vi.stubGlobal('fetch', fetchMock);
+
+    await useAppStore.getState().loadGeoData();
+    expect(useAppStore.getState().geoDataStatus).toBe('error');
+
+    fetchMock.mockResolvedValue(okResponse());
+    await useAppStore.getState().loadGeoData();
+    expect(useAppStore.getState().geoDataStatus).toBe('ready');
+    expect(useAppStore.getState().geoDataError).toBeNull();
   });
 });

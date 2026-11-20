@@ -1,0 +1,242 @@
+import { describe, it, expect } from 'vitest';
+import { RADIUS, degToRad } from '../constants/geometry';
+import {
+  circlePoints,
+  computeCone,
+  computeCylinder,
+  computeTangentBasis,
+  coneRadiusAt,
+  coneSphereIntersections,
+  isConicCylinderLimit,
+  lonLatToVec3,
+  type Vec3,
+} from './sphereGeometry';
+
+const closeTo = (a: number, b: number, eps = 1e-6) =>
+  expect(Math.abs(a - b)).toBeLessThan(eps);
+
+const dot = (a: Vec3, b: Vec3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const norm = (a: Vec3) => Math.hypot(a[0], a[1], a[2]);
+
+describe('lonLatToVec3', () => {
+  it('puts lon 0 / lat 0 on +Z (facing the default camera)', () => {
+    const [x, y, z] = lonLatToVec3(0, 0);
+    closeTo(x, 0);
+    closeTo(y, 0);
+    closeTo(z, RADIUS);
+  });
+
+  it('puts east (lon +90) on +X', () => {
+    const [x, y, z] = lonLatToVec3(90, 0);
+    closeTo(x, RADIUS);
+    closeTo(y, 0);
+    closeTo(z, 0);
+  });
+
+  it('puts the north pole on +Y and the south pole on -Y', () => {
+    closeTo(lonLatToVec3(0, 90)[1], RADIUS);
+    closeTo(lonLatToVec3(123, -90)[1], -RADIUS);
+  });
+
+  it('treats +180 and -180 identically', () => {
+    const a = lonLatToVec3(180, 30);
+    const b = lonLatToVec3(-180, 30);
+    for (let i = 0; i < 3; i++) closeTo(a[i], b[i], 1e-9);
+  });
+
+  it('always lies on the requested sphere', () => {
+    for (const [lon, lat] of [[0, 0], [123, -45], [-77, 60], [360, 0]]) {
+      closeTo(norm(lonLatToVec3(lon, lat, 2.5)), 2.5, 1e-9);
+    }
+  });
+});
+
+describe('computeTangentBasis', () => {
+  it('is the standard east/north/up frame at the prime meridian', () => {
+    const basis = computeTangentBasis(0, 0);
+    closeTo(basis.normal[2], 1);
+    closeTo(basis.east[0], 1);
+    closeTo(basis.north[1], 1);
+  });
+
+  it('is orthonormal and outward at arbitrary points', () => {
+    for (const [lon, lat] of [[0, 0], [60, 30], [-120, -45], [0, 90], [0, -90]]) {
+      const basis = computeTangentBasis(lon, lat);
+      for (const vector of [basis.normal, basis.east, basis.north]) {
+        closeTo(norm(vector), 1, 1e-9);
+      }
+      closeTo(dot(basis.normal, basis.east), 0, 1e-9);
+      closeTo(dot(basis.normal, basis.north), 0, 1e-9);
+      closeTo(dot(basis.east, basis.north), 0, 1e-9);
+
+      const point = lonLatToVec3(lon, lat, 1);
+      closeTo(dot(basis.normal, point), 1, 1e-9);
+    }
+  });
+
+  it('keeps east/north/up right-handed', () => {
+    const basis = computeTangentBasis(25, 40);
+    const crossEN: Vec3 = [
+      basis.east[1] * basis.north[2] - basis.east[2] * basis.north[1],
+      basis.east[2] * basis.north[0] - basis.east[0] * basis.north[2],
+      basis.east[0] * basis.north[1] - basis.east[1] * basis.north[0],
+    ];
+    for (let i = 0; i < 3; i++) closeTo(crossEN[i], basis.normal[i], 1e-9);
+  });
+});
+
+describe('circlePoints', () => {
+  it('returns a closed circle at constant height and radius', () => {
+    const points = circlePoints(5, 2, 8);
+    expect(points).toHaveLength(9);
+    for (const [x, y, z] of points) {
+      closeTo(Math.hypot(x, z), 5, 1e-9);
+      closeTo(y, 2, 1e-9);
+    }
+    for (let i = 0; i < 3; i++) closeTo(points[0][i], points[8][i], 1e-9);
+  });
+});
+
+describe('computeCylinder', () => {
+  it('is tangent at the equator when the standard parallel is 0', () => {
+    const cylinder = computeCylinder(0, 1);
+    closeTo(cylinder.radius, RADIUS, 1e-9);
+    expect(cylinder.standardParallelDeg).toBe(0);
+  });
+
+  it('is secant at ±φ and scales with scaleFactor', () => {
+    const cylinder = computeCylinder(45, 1);
+    closeTo(cylinder.radius, RADIUS * Math.cos(degToRad(45)), 1e-9);
+
+    const immersed = computeCylinder(45, 0.9);
+    closeTo(immersed.radius, cylinder.radius * 0.9, 1e-9);
+  });
+
+  it('clamps near-polar standard parallels', () => {
+    const cylinder = computeCylinder(90, 1);
+    expect(cylinder.standardParallelDeg).toBe(85);
+    expect(cylinder.radius).toBeGreaterThan(0);
+  });
+});
+
+describe('computeCone', () => {
+  it('returns null in the cylinder limit', () => {
+    expect(computeCone(0, 1)).toBeNull();
+    expect(computeCone(9.99, 1)).toBeNull();
+    expect(isConicCylinderLimit(0)).toBe(true);
+    expect(isConicCylinderLimit(10)).toBe(false);
+  });
+
+  it('builds a northern tangent cone at φ', () => {
+    const cone = computeCone(45, 1);
+    expect(cone).not.toBeNull();
+    if (!cone) return;
+    closeTo(cone.standardParallelRad, degToRad(45), 1e-12);
+    expect(cone.sign).toBe(1);
+    closeTo(cone.apexY, RADIUS / Math.sin(degToRad(45)), 1e-9);
+    expect(cone.baseY).toBeLessThan(0);
+    expect(cone.baseRadius).toBeGreaterThan(0);
+    closeTo(cone.tangentY, RADIUS * Math.sin(degToRad(45)), 1e-9);
+  });
+
+  it('builds a southern tangent cone at -φ', () => {
+    const cone = computeCone(-45, 1);
+    expect(cone).not.toBeNull();
+    if (!cone) return;
+    expect(cone.sign).toBe(-1);
+    expect(cone.apexY).toBeLessThan(0);
+    expect(cone.baseY).toBeGreaterThan(0);
+    closeTo(cone.tangentY, -RADIUS * Math.sin(degToRad(45)), 1e-9);
+  });
+
+  it('shifts the cone for immersion (sf < 1 → secant, sf > 1 → detached)', () => {
+    const tangent = computeCone(45, 1);
+    const immersed = computeCone(45, 0.9);
+    const detached = computeCone(45, 1.1);
+    expect(tangent && immersed && detached).toBeTruthy();
+    if (!tangent || !immersed || !detached) return;
+
+    expect(immersed.apexY).toBeLessThan(tangent.apexY);
+    expect(detached.apexY).toBeGreaterThan(tangent.apexY);
+    expect(coneSphereIntersections(tangent)).toHaveLength(1);
+    expect(coneSphereIntersections(immersed)).toHaveLength(2);
+    expect(coneSphereIntersections(detached)).toHaveLength(0);
+  });
+
+  it('truncates near-polar cones to a finite cap', () => {
+    const cone = computeCone(85, 1);
+    expect(cone).not.toBeNull();
+    if (!cone) return;
+    expect(cone.baseRadius).toBeLessThanOrEqual(2.6 * RADIUS + 1e-9);
+    expect(cone.height).toBeLessThan(2.6 * RADIUS);
+  });
+
+  it('clamps standard parallels beyond ±85', () => {
+    const cone = computeCone(90, 1);
+    expect(cone).not.toBeNull();
+    if (!cone) return;
+    expect(cone.standardParallelDeg).toBe(85);
+  });
+});
+
+describe('coneRadiusAt / coneSphereIntersections', () => {
+  it('reports the cone radius on the axial height', () => {
+    const cone = computeCone(45, 1);
+    if (!cone) throw new Error('expected a cone');
+    closeTo(coneRadiusAt(cone, cone.tangentY), RADIUS * Math.cos(degToRad(45)), 1e-6);
+    closeTo(coneRadiusAt(cone, cone.baseY), cone.baseRadius, 1e-9);
+    expect(coneRadiusAt(cone, 0)).toBeGreaterThan(RADIUS);
+  });
+
+  it('every intersection point lies on the sphere and on the cone', () => {
+    const cone = computeCone(45, 0.9);
+    if (!cone) throw new Error('expected a cone');
+    const intersections = coneSphereIntersections(cone);
+    expect(intersections.length).toBe(2);
+    for (const intersection of intersections) {
+      closeTo(
+        Math.hypot(intersection.radius, intersection.y),
+        RADIUS,
+        1e-6,
+      );
+      closeTo(
+        intersection.radius,
+        coneRadiusAt(cone, intersection.y),
+        1e-9,
+      );
+      closeTo(
+        Math.sin(degToRad(intersection.latitudeDeg)) * RADIUS,
+        intersection.y,
+        1e-9,
+      );
+    }
+  });
+
+  it('returns latitudes around the standard parallel for a secant cone', () => {
+    const cone = computeCone(45, 0.9);
+    if (!cone) throw new Error('expected a cone');
+    const latitudes = coneSphereIntersections(cone)
+      .map((intersection) => intersection.latitudeDeg)
+      .sort((a, b) => a - b);
+    expect(latitudes[0]).toBeLessThan(45);
+    expect(latitudes[1]).toBeGreaterThan(45);
+  });
+
+  it('returns a southern latitude for a southern tangent cone', () => {
+    const cone = computeCone(-45, 1);
+    if (!cone) throw new Error('expected a cone');
+    const intersections = coneSphereIntersections(cone);
+    expect(intersections).toHaveLength(1);
+    expect(intersections[0].latitudeDeg).toBeCloseTo(-45, 6);
+  });
+
+  it('skips intersections outside the truncated cone', () => {
+    const cone = computeCone(85, 0.5);
+    if (!cone) throw new Error('expected a cone');
+    for (const intersection of coneSphereIntersections(cone)) {
+      const fromApex = (cone.apexY - intersection.y) * cone.sign;
+      expect(fromApex).toBeGreaterThanOrEqual(-1e-9);
+      expect(fromApex).toBeLessThanOrEqual(cone.height + 1e-9);
+    }
+  });
+});

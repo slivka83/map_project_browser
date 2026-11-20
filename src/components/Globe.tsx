@@ -1,10 +1,9 @@
-import { useMemo } from 'react';
+import { memo, useMemo } from 'react';
 import * as THREE from 'three';
 import { Line } from '@react-three/drei';
-import { NEON_BLUE, BG } from '../constants/designTokens';
-import { RADIUS } from '../constants/geometry';
-import { lonLatToVec3, type Vec3 } from '../utils/auxSurfaceGeometry';
-import { GLOBE_INFLATE } from '../constants/geometry';
+import { BG, NEON_BLUE } from '../constants/designTokens';
+import { GLOBE_INFLATE, RADIUS } from '../constants/geometry';
+import { lonLatToVec3, type Vec3 } from '../utils/sphereGeometry';
 import type { FeatureCollection, Geometry } from 'geojson';
 
 function GlobeShell() {
@@ -24,24 +23,35 @@ function GlobeShell() {
 
 function Graticule() {
   const lines = useMemo<Vec3[][]>(() => {
-    const out: Vec3[][] = [];
+    const result: Vec3[][] = [];
     for (let lon = -180; lon <= 180; lon += 30) {
-      const pts: Vec3[] = [];
-      for (let lat = -90; lat <= 90; lat += 3) pts.push(lonLatToVec3(lon, lat));
-      out.push(pts);
+      const points: Vec3[] = [];
+      for (let lat = -90; lat <= 90; lat += 3) {
+        points.push(lonLatToVec3(lon, lat));
+      }
+      result.push(points);
     }
     for (const lat of [-60, -30, 0, 30, 60]) {
-      const pts: Vec3[] = [];
-      for (let lon = -180; lon <= 180; lon += 3) pts.push(lonLatToVec3(lon, lat));
-      out.push(pts);
+      const points: Vec3[] = [];
+      for (let lon = -180; lon <= 180; lon += 3) {
+        points.push(lonLatToVec3(lon, lat));
+      }
+      result.push(points);
     }
-    return out;
+    return result;
   }, []);
 
   return (
     <group>
-      {lines.map((pts, i) => (
-        <Line key={i} points={pts} color={NEON_BLUE} lineWidth={0.6} transparent opacity={0.28} />
+      {lines.map((points, index) => (
+        <Line
+          key={index}
+          points={points}
+          color={NEON_BLUE}
+          lineWidth={0.6}
+          transparent
+          opacity={0.28}
+        />
       ))}
     </group>
   );
@@ -49,32 +59,49 @@ function Graticule() {
 
 function Coastlines({ geoJson }: { geoJson: FeatureCollection }) {
   const rings = useMemo<Vec3[][]>(() => {
-    const out: Vec3[][] = [];
-    const collect = (geom: Geometry) => {
-      if (geom.type === 'Polygon') {
-        for (const ring of geom.coordinates) out.push(ring.map(([lon, lat]) => lonLatToVec3(lon, lat, RADIUS * GLOBE_INFLATE)));
-      } else if (geom.type === 'MultiPolygon') {
-        for (const poly of geom.coordinates) {
-          for (const ring of poly) out.push(ring.map(([lon, lat]) => lonLatToVec3(lon, lat, RADIUS * GLOBE_INFLATE)));
-        }
+    const result: Vec3[][] = [];
+    const collect = (geometry: Geometry) => {
+      const addRing = (ring: number[][]) =>
+        result.push(
+          ring.map(([lon, lat]) =>
+            lonLatToVec3(lon, lat, RADIUS * GLOBE_INFLATE),
+          ),
+        );
+
+      if (geometry.type === 'Polygon') {
+        geometry.coordinates.forEach(addRing);
+      } else if (geometry.type === 'MultiPolygon') {
+        geometry.coordinates.forEach((polygon) => polygon.forEach(addRing));
       }
     };
-    for (const f of geoJson.features) {
-      if (f.geometry) collect(f.geometry);
+
+    for (const feature of geoJson.features) {
+      if (feature.geometry) collect(feature.geometry);
     }
-    return out;
+    return result;
   }, [geoJson]);
 
   return (
     <group>
-      {rings.map((pts, i) => (
-        <Line key={i} points={pts} color={NEON_BLUE} lineWidth={1} transparent opacity={0.95} />
+      {rings.map((points, index) => (
+        <Line
+          key={index}
+          points={points}
+          color={NEON_BLUE}
+          lineWidth={1}
+          transparent
+          opacity={0.95}
+        />
       ))}
     </group>
   );
 }
 
-export default function Globe({ geoJson }: { geoJson: FeatureCollection | null }) {
+export default memo(function Globe({
+  geoJson,
+}: {
+  geoJson: FeatureCollection | null;
+}) {
   return (
     <group>
       <GlobeShell />
@@ -82,4 +109,4 @@ export default function Globe({ geoJson }: { geoJson: FeatureCollection | null }
       <Graticule />
     </group>
   );
-}
+});

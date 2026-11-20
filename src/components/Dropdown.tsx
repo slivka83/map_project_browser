@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 
 export interface DropdownOption<T extends string> {
   value: T;
@@ -26,6 +26,7 @@ function Caret({ open }: { open: boolean }) {
       fill="none"
       stroke="currentColor"
       strokeWidth="2"
+      aria-hidden="true"
       className={`shrink-0 transition-transform ${open ? 'rotate-180' : ''}`}
     >
       <path d="M6 9l6 6 6-6" />
@@ -50,21 +51,22 @@ export default function Dropdown<T extends string = string>({
 
   useEffect(() => {
     if (!open) return;
-    const onDocClick = (e: MouseEvent) => {
-      if (ref.current && !ref.current.contains(e.target as Node)) {
+    const onDocumentClick = (event: MouseEvent) => {
+      if (ref.current && !ref.current.contains(event.target as Node)) {
         setOpen(false);
         onClose?.();
       }
     };
-    document.addEventListener('mousedown', onDocClick);
-    return () => document.removeEventListener('mousedown', onDocClick);
+    document.addEventListener('mousedown', onDocumentClick);
+    return () => document.removeEventListener('mousedown', onDocumentClick);
   }, [open, onClose]);
 
-  const items: DropdownOption<T>[] = allLabel !== undefined
-    ? [{ value: '' as T, label: allLabel }, ...options]
-    : options;
+  const items: DropdownOption<T>[] =
+    allLabel !== undefined
+      ? [{ value: '' as T, label: allLabel }, ...options]
+      : options;
 
-  const current = items.find((o) => o.value === value) ?? items[0];
+  const current = items.find((option) => option.value === value) ?? items[0];
 
   const triggerClass =
     variant === 'button'
@@ -76,30 +78,49 @@ export default function Dropdown<T extends string = string>({
       ? 'absolute z-20 mt-1 w-full overflow-hidden rounded border border-neon-blue/50 bg-panel-bg py-1 shadow-2xl shadow-black/60'
       : 'absolute left-0 top-full z-30 mt-1 max-h-48 w-44 overflow-auto rounded border border-neon-blue/50 bg-panel-bg py-1 shadow-2xl shadow-black/60';
 
+  const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (event.key === 'Escape' && open) {
+      event.stopPropagation();
+      setOpen(false);
+      onClose?.();
+    }
+  };
+
   return (
-    <div ref={ref} className={variant === 'button' ? 'relative w-full flex-1' : 'relative'}>
-      <button type="button" onClick={() => setOpen((o) => !o)} className={triggerClass}>
+    <div
+      ref={ref}
+      onKeyDown={handleKeyDown}
+      className={variant === 'button' ? 'relative w-full flex-1' : 'relative'}
+    >
+      <button
+        type="button"
+        onClick={() => setOpen((isOpen) => !isOpen)}
+        aria-haspopup="true"
+        aria-expanded={open}
+        className={triggerClass}
+      >
         <span className="truncate">{current?.label ?? ''}</span>
         <Caret open={open} />
       </button>
       {open && (
         <ul className={menuClass}>
-          {items.map((o) => (
-            <li key={o.value}>
+          {items.map((option) => (
+            <li key={option.value}>
               <button
                 type="button"
+                aria-current={option.value === value ? 'true' : undefined}
                 onClick={() => {
-                  onChange(o.value);
+                  onChange(option.value);
                   setOpen(false);
                   onClose?.();
                 }}
                 className={`block w-full px-2 py-1 text-left text-[11px] transition ${
-                  o.value === value
+                  option.value === value
                     ? 'bg-neon-blue/20 text-neon-blue'
                     : 'text-white/80 hover:bg-neon-blue/10 hover:text-neon-blue'
                 }`}
               >
-                {o.label}
+                {option.label}
               </button>
             </li>
           ))}

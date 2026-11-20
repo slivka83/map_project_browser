@@ -1,17 +1,22 @@
 import * as d3Geo from 'd3-geo';
 import type { Polygon } from 'geojson';
 
-// Tissot indicatrices: small equal-radius (5°) circles on a 30° lon/lat grid,
-// offset every other latitude row so the pattern is staggered. In this d3-geo
-// version geoCircle()() returns the Polygon geometry directly (not a Feature),
-// so we keep the circle as-is when its type is 'Polygon'.
+// Tissot indicatrices: small (5° angular radius) circles on a staggered 30°
+// lon/lat grid. Every other row is shifted by 15° so the grid is uniform and
+// symmetric over the whole sphere.
+const RADIUS_DEG = 5;
+const STEP_DEG = 30;
+
 export function computeTissotCircles(): Polygon[] {
   const circles: Polygon[] = [];
-  for (let lat = -60; lat <= 60; lat += 30) {
-    const lonOffset = (lat / 30) % 2 === 0 ? 0 : 15;
-    for (let lon = -150 + lonOffset; lon <= 150; lon += 30) {
-      const circle = d3Geo.geoCircle().center([lon, lat]).radius(5)();
-      if (circle.type === 'Polygon') circles.push(circle);
+  const rows = Math.round(120 / STEP_DEG); // lat = -60 … +60
+
+  for (let row = 0; row <= rows; row++) {
+    const lat = -60 + row * STEP_DEG;
+    const offset = row % 2 === 0 ? 0 : STEP_DEG / 2;
+    for (let lon = -180 + offset; lon < 180; lon += STEP_DEG) {
+      const circle = d3Geo.geoCircle().center([lon, lat]).radius(RADIUS_DEG)();
+      circles.push(circle);
     }
   }
   return circles;

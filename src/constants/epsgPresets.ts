@@ -1,57 +1,63 @@
-import type { ProjectionParams } from '../store/useAppStore';
+import type {
+  DistortionModel,
+  ProjectionFamily,
+  ProjectionParams,
+} from '../store/useAppStore';
 
 export interface EpsgEntry {
+  /** Authority code, e.g. EPSG:3857. */
   code: string;
+  /** Human-readable CRS name. */
   name: string;
-  type: string; // Mercator, Albers, …
-  units: string; // метры / градусы
+  /** Projection method (Mercator, LCC, Albers, …). */
+  method: string;
+  /** CRS units. */
+  units: string;
+  /**
+   * True when the real CRS uses two standard parallels (or another detail the
+   * simulator cannot represent exactly); the nearest single-parallel model is
+   * used.
+   */
+  approx?: boolean;
   params: ProjectionParams;
 }
 
-const base: Omit<ProjectionParams, 'family' | 'distortion' | 'phiOrigin'> = {
-  lambda0: 0,
-  scaleFactor: 1,
-  falseEasting: 0,
-  falseNorthing: 0,
-};
-
-const p = (
-  family: ProjectionParams['family'],
-  distortion: ProjectionParams['distortion'],
+function preset(
+  code: string,
+  name: string,
+  method: string,
+  family: ProjectionFamily,
+  distortion: DistortionModel,
+  lambda0: number,
   phiOrigin: number,
-): ProjectionParams => ({ ...base, family, distortion, phiOrigin });
+  approx = false,
+): EpsgEntry {
+  return {
+    code,
+    name,
+    method,
+    units: 'м',
+    ...(approx ? { approx: true } : {}),
+    params: { family, distortion, lambda0, phiOrigin, scaleFactor: 1 },
+  };
+}
 
-// ~30 common normal (untransformed) projections, each mapped to one of the
-// supported family × distortion combinations with its central latitude.
+// Real, widely used projected CRS that map onto the simulator's nine
+// family × distortion models. The simulator is spherical, so every entry is a
+// spherical approximation of the ellipsoidal EPSG definition.
 export const EPSG_PRESETS: EpsgEntry[] = [
-  { code: 'EPSG:3395', name: 'Меркатор', type: 'Mercator', units: 'градусы', params: p('cylindrical', 'conformal', 0) },
-  { code: 'EPSG:3857', name: 'Веб-Меркатор', type: 'Mercator', units: 'метры', params: p('cylindrical', 'conformal', 0) },
-  { code: 'EPSG:54003', name: 'Цилиндрическая Миллера', type: 'Miller', units: 'градусы', params: p('cylindrical', 'conformal', 0) },
-  { code: 'EPSG:32662', name: 'Равнопромежуточная (Платте-Карре)', type: 'Платте-Карре', units: 'градусы', params: p('cylindrical', 'equidistant', 0) },
-  { code: 'EPSG:53010', name: 'Галль–Петерс', type: 'Галль–Петерс', units: 'градусы', params: p('cylindrical', 'equalArea', 45) },
-  { code: 'EPSG:54004', name: 'Бергман', type: 'Бергман', units: 'градусы', params: p('cylindrical', 'equalArea', 30) },
-  { code: 'EPSG:54008', name: 'Хобо–Дайер', type: 'Хобо–Дайер', units: 'градусы', params: p('cylindrical', 'equalArea', 37.5) },
-  { code: 'EPSG:54009', name: 'Тристан-Эдвардс', type: 'Тристан-Эдвардс', units: 'градусы', params: p('cylindrical', 'equalArea', 37.5) },
-  { code: 'EPSG:54006', name: 'Бальтасар', type: 'Бальтасар', units: 'градусы', params: p('cylindrical', 'equalArea', 50) },
-  { code: 'EPSG:9834', name: 'Цилиндрическая равновеликая Ламберта', type: 'Ламберт (цилиндр)', units: 'градусы', params: p('cylindrical', 'equalArea', 0) },
-  { code: 'EPSG:54007', name: 'Крастер (равновеликая)', type: 'Крастер', units: 'градусы', params: p('cylindrical', 'equalArea', 62) },
-  { code: 'EPSG:32663', name: 'Равнопромежуточная цилиндрическая (φ=30°)', type: 'Равнопромежуточная (цилиндр)', units: 'градусы', params: p('cylindrical', 'equidistant', 30) },
-  { code: 'EPSG:32664', name: 'Равнопромежуточная цилиндрическая (φ=45°)', type: 'Равнопромежуточная (цилиндр)', units: 'градусы', params: p('cylindrical', 'equidistant', 45) },
-  { code: 'EPSG:9801', name: 'Коническая равноугольная Ламберта', type: 'Ламберт (конус)', units: 'метры', params: p('conic', 'conformal', 45) },
-  { code: 'EPSG:3329', name: 'Коническая равноугольная (США)', type: 'Ламберт (конус)', units: 'метры', params: p('conic', 'conformal', 39) },
-  { code: 'EPSG:3034', name: 'Коническая равноугольная (Европа)', type: 'Ламберт (конус)', units: 'метры', params: p('conic', 'conformal', 50) },
-  { code: 'EPSG:9822', name: 'Коническая равновеликая (Альберс)', type: 'Альберс', units: 'метры', params: p('conic', 'equalArea', 35) },
-  { code: 'EPSG:3310', name: 'Коническая равновеликая (Альберс, США)', type: 'Альберс', units: 'метры', params: p('conic', 'equalArea', 37.5) },
-  { code: 'EPSG:9820', name: 'Коническая равновеликая (1 параллель)', type: 'Альберс', units: 'метры', params: p('conic', 'equalArea', 30) },
-  { code: 'EPSG:9823', name: 'Коническая равнопромежуточная', type: 'Равнопромежуточная (конус)', units: 'градусы', params: p('conic', 'equidistant', 40) },
-  { code: 'EPSG:54001', name: 'Коническая равнопромежуточная (Франция)', type: 'Равнопромежуточная (конус)', units: 'градусы', params: p('conic', 'equidistant', 46.65) },
-  { code: 'EPSG:54001b', name: 'Коническая равнопромежуточная (1 параллель)', type: 'Равнопромежуточная (конус)', units: 'градусы', params: p('conic', 'equidistant', 30) },
-  { code: 'EPSG:9810', name: 'Стереографическая (Северный полюс)', type: 'Стереографическая', units: 'градусы', params: p('azimuthal', 'conformal', 90) },
-  { code: 'EPSG:9820b', name: 'Стереографическая (Южный полюс)', type: 'Стереографическая', units: 'градусы', params: p('azimuthal', 'conformal', -90) },
-  { code: 'EPSG:9809', name: 'Стереографическая (косая)', type: 'Стереографическая', units: 'градусы', params: p('azimuthal', 'conformal', 0) },
-  { code: 'EPSG:9830', name: 'Азимутальная равновеликая Ламберта (Север)', type: 'Ламберт (азимут)', units: 'градусы', params: p('azimuthal', 'equalArea', 90) },
-  { code: 'EPSG:9831', name: 'Азимутальная равновеликая Ламберта (Юг)', type: 'Ламберт (азимут)', units: 'градусы', params: p('azimuthal', 'equalArea', -90) },
-  { code: 'EPSG:9832', name: 'Азимутальная равновеликая Ламберта (косая)', type: 'Ламберт (азимут)', units: 'градусы', params: p('azimuthal', 'equalArea', 0) },
-  { code: 'EPSG:9824', name: 'Азимутальная равнопромежуточная (Северный полюс)', type: 'Азимутальная равнопромежуточная', units: 'градусы', params: p('azimuthal', 'equidistant', 90) },
-  { code: 'EPSG:54001c', name: 'Азимутальная равнопромежуточная (Мир)', type: 'Азимутальная равнопромежуточная', units: 'градусы', params: p('azimuthal', 'equidistant', 0) },
+  preset('EPSG:3857', 'WGS 84 / Псевдо-Меркатор', 'Mercator', 'cylindrical', 'conformal', 0, 0),
+  preset('EPSG:3395', 'WGS 84 / Всемирный Меркатор', 'Mercator', 'cylindrical', 'conformal', 0, 0),
+  preset('EPSG:32662', 'WGS 84 / Плате-Карре', 'Equidistant Cylindrical', 'cylindrical', 'equidistant', 0, 0),
+  preset('EPSG:4087', 'WGS 84 / Всемирная равнопромежуточная', 'Equidistant Cylindrical', 'cylindrical', 'equidistant', 0, 0),
+  preset('EPSG:3031', 'WGS 84 / Антарктическая полярная стереографическая', 'Polar Stereographic', 'azimuthal', 'conformal', 0, -90),
+  preset('EPSG:3995', 'WGS 84 / Арктическая полярная стереографическая', 'Polar Stereographic', 'azimuthal', 'conformal', 0, 90),
+  preset('EPSG:3413', 'WGS 84 / NSIDC Sea Ice Polar Stereographic North', 'Polar Stereographic', 'azimuthal', 'conformal', -45, 90, true),
+  preset('EPSG:3035', 'ETRS89-extended / LAEA Europe', 'Lambert Azimuthal Equal Area', 'azimuthal', 'equalArea', 10, 52),
+  preset('EPSG:3574', 'North Pole LAEA Atlantic', 'Lambert Azimuthal Equal Area', 'azimuthal', 'equalArea', -40, 90),
+  preset('EPSG:3034', 'ETRS89 / LCC Europe', 'Lambert Conformal Conic', 'conic', 'conformal', 10, 52, true),
+  preset('EPSG:2154', 'RGF93 v1 / Lambert-93', 'Lambert Conformal Conic', 'conic', 'conformal', 3, 46.5, true),
+  preset('EPSG:5070', 'NAD83 / Conus Albers', 'Albers Equal Area', 'conic', 'equalArea', -96, 37.5, true),
+  preset('EPSG:3577', 'GDA94 / Australian Albers', 'Albers Equal Area', 'conic', 'equalArea', 132, -27, true),
+  preset('EPSG:3338', 'NAD83 / Alaska Albers', 'Albers Equal Area', 'conic', 'equalArea', -154, 60, true),
 ];

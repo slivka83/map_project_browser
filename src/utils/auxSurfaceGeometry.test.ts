@@ -1,19 +1,21 @@
 import { describe, it, expect } from 'vitest';
-import { RADIUS, RAY_COUNT } from '../constants/geometry';
 import {
-  lonLatToVec3,
-  computeTangentBasis,
-  computeAuxSurfaceParams,
-  computeTangencyRing,
+  AUX_LENGTH,
+  RADIUS,
+  RAY_COUNT,
+  RAY_LAT_MAX,
+  degToRad,
+} from '../constants/geometry';
+import {
   computeAuxGraticule,
   computeAuxSphereIntersections,
+  computeAuxSurfaceParams,
   computeCentralMeridianRays,
-  computeCone,
-  coneAxialHeight,
 } from './auxSurfaceGeometry';
-
-const closeTo = (a: number, b: number, eps = 1e-6) =>
-  expect(Math.abs(a - b)).toBeLessThan(eps);
+import {
+  lonLatToVec3,
+  type Vec3,
+} from './sphereGeometry';
 
 const base = {
   family: 'cylindrical' as const,
@@ -21,455 +23,305 @@ const base = {
   lambda0: 0,
   phiOrigin: 0,
   scaleFactor: 1,
-  falseEasting: 0,
-  falseNorthing: 0,
 };
 
-describe('lonLatToVec3', () => {
-  it('places the equator/prime-meridian point on +X', () => {
-    const v = lonLatToVec3(0, 0);
-    closeTo(v[0], RADIUS, 1e-9);
-    closeTo(v[1], 0);
-    closeTo(v[2], 0);
-  });
-});
+const closeTo = (a: number, b: number, eps = 1e-6) =>
+  expect(Math.abs(a - b)).toBeLessThan(eps);
 
-describe('computeCone', () => {
-  it('apex = radius / sin(sp) with the equator fallback (30°)', () => {
-    const cone = computeCone(0, RADIUS, 1);
-    closeTo(cone.sp, (30 * Math.PI) / 180);
-    closeTo(cone.apex, RADIUS / Math.sin((30 * Math.PI) / 180), 1e-9);
-    expect(cone.sign).toBe(1);
-  });
-  it('uses |phiOrigin| as the standard parallel above the fallback threshold', () => {
-    const cone = computeCone(40, RADIUS, 1);
-    closeTo(cone.sp, (40 * Math.PI) / 180);
-  });
-  it('sign is negative for a southern phiOrigin', () => {
-    expect(computeCone(-30, RADIUS, 1).sign).toBe(-1);
-  });
-  it('baseRadius scales linearly with scaleFactor', () => {
-    const a = computeCone(40, RADIUS, 1).baseRadius;
-    const b = computeCone(40, RADIUS, 1.1).baseRadius;
-    closeTo(b / a, 1.1, 1e-9);
-  });
-  it('matches the cone fields exposed by computeAuxSurfaceParams', () => {
-    const cone = computeCone(30, RADIUS, 1.05);
-    const surface = computeAuxSurfaceParams('conic', 0, 30, 1.05);
-    if (surface.kind !== 'cone') throw new Error('expected cone');
-    closeTo(surface.radius, cone.baseRadius, 1e-9);
-    closeTo(surface.height, cone.height, 1e-9);
-    closeTo(surface.positionY, cone.positionY, 1e-9);
-    expect(surface.flip).toBe(cone.flip);
-  });
-});
-
-describe('coneAxialHeight', () => {
-  it('at the standard parallel the axial height equals radius·sin(sp)', () => {
-    const cone = computeCone(40, RADIUS, 1);
-    const y = coneAxialHeight(cone.sp, cone, RADIUS);
-    closeTo(y, cone.sign * RADIUS * Math.sin(cone.sp), 1e-9);
-  });
-});
+const dot = (a: Vec3, b: Vec3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const radiusFromY = (point: Vec3) => Math.hypot(point[0], point[2]);
 
 describe('computeAuxSurfaceParams', () => {
-  it('cylinder radius scales with scaleFactor', () => {
-    const p = computeAuxSurfaceParams('cylindrical', 0, 0, 1.05);
-    expect(p.kind).toBe('cylinder');
-    if (p.kind === 'cylinder') closeTo(p.radius, RADIUS * 1.05, 1e-9);
+  it('builds a cylinder with radius R·cos(φ₀)·s', () => {
+    const surface = computeAuxSurfaceParams('cylindrical', 30, 45, 1.05);
+    expect(surface.kind).toBe('cylinder');
+    if (surface.kind !== 'cylinder') return;
+    closeTo(surface.radius, RADIUS * Math.cos(degToRad(45)) * 1.05, 1e-9);
+    closeTo(surface.height, AUX_LENGTH * RADIUS, 1e-9);
+    closeTo(surface.meridianOffset, degToRad(30), 1e-9);
   });
-  it('plane for azimuthal', () => {
-    expect(computeAuxSurfaceParams('azimuthal', 10, 20, 1).kind).toBe('plane');
-  });
-  it('cone positionY is negative for southern phiOrigin', () => {
-    const p = computeAuxSurfaceParams('conic', 0, -30, 1);
-    expect(p.kind).toBe('cone');
-    if (p.kind === 'cone') expect(p.positionY).toBeLessThan(0);
-  });
-  it('cone positionY is positive for northern phiOrigin', () => {
-    const p = computeAuxSurfaceParams('conic', 0, 30, 1);
-    expect(p.kind).toBe('cone');
-    if (p.kind === 'cone') expect(p.positionY).toBeGreaterThan(0);
-  });
-  it('uses a fallback standard parallel when phiOrigin is near the equator', () => {
-    const p = computeAuxSurfaceParams('conic', 0, 0, 1);
-    expect(p.kind).toBe('cone');
-  });
-});
 
-describe('computeTangencyRing', () => {
-  it('cylindrical ring radius matches the aux cylinder radius', () => {
-    const sf = 1.1;
-    const p = computeAuxSurfaceParams('cylindrical', 0, 0, sf);
-    const r = computeTangencyRing('cylindrical', 0, 0, sf);
-    if (p.kind === 'cylinder' && r.kind === 'cylinder') {
-      closeTo(Math.hypot(r.points[0][0], r.points[0][2]), p.radius, 1e-6);
-    } else {
-      throw new Error('expected cylinder');
-    }
+  it('uses the cylinder limit for conic |φ₀| < 10°', () => {
+    const surface = computeAuxSurfaceParams('conic', 0, 5, 1);
+    expect(surface.kind).toBe('cylinder');
+    if (surface.kind !== 'cylinder') return;
+    closeTo(surface.radius, RADIUS * Math.cos(degToRad(5)), 1e-9);
   });
-  it('azimuthal ring is centred on the tangent point', () => {
-    const r = computeTangencyRing('azimuthal', 15, 25, 1);
-    expect(r.kind).toBe('plane');
-    if (r.kind === 'plane' && r.center) {
-      const v = lonLatToVec3(15, 25, RADIUS);
-      closeTo(r.center[0], v[0], 1e-6);
-      closeTo(r.center[1], v[1], 1e-6);
-      closeTo(r.center[2], v[2], 1e-6);
+
+  it('builds a northern cone with a positive apex', () => {
+    const surface = computeAuxSurfaceParams('conic', 0, 30, 1);
+    expect(surface.kind).toBe('cone');
+    if (surface.kind !== 'cone') return;
+    expect(surface.sign).toBe(1);
+    expect(surface.apexY).toBeGreaterThan(0);
+    expect(surface.baseY).toBeLessThan(0);
+    closeTo(surface.baseRadius, surface.height * Math.tan(degToRad(30)), 1e-9);
+  });
+
+  it('builds a southern cone with a negative apex', () => {
+    const surface = computeAuxSurfaceParams('conic', 0, -30, 1);
+    expect(surface.kind).toBe('cone');
+    if (surface.kind !== 'cone') return;
+    expect(surface.sign).toBe(-1);
+    expect(surface.apexY).toBeLessThan(0);
+    expect(surface.baseY).toBeGreaterThan(0);
+  });
+
+  it('builds a tangent plane at the requested point', () => {
+    const surface = computeAuxSurfaceParams('azimuthal', 15, 25, 1.05);
+    expect(surface.kind).toBe('plane');
+    if (surface.kind !== 'plane') return;
+    const point = lonLatToVec3(15, 25, RADIUS);
+    for (let i = 0; i < 3; i++) {
+      closeTo(surface.center[i], point[i], 1e-9);
+      closeTo(surface.normal[i], point[i] / RADIUS, 1e-9);
     }
+    closeTo(surface.size, AUX_LENGTH * RADIUS * 1.05, 1e-9);
+    closeTo(dot(surface.east, surface.north), 0, 1e-9);
   });
 });
 
 describe('computeAuxGraticule', () => {
-  it('cylinder graticule lies on the aux cylinder', () => {
-    const p = computeAuxSurfaceParams('cylindrical', 0, 0, 1.05);
-    if (p.kind !== 'cylinder') throw new Error('expected cylinder');
-    const { meridians, parallels } = computeAuxGraticule(p);
-    expect(meridians.length).toBeGreaterThan(0);
-    expect(parallels.length).toBeGreaterThan(0);
-    for (const line of [...meridians, ...parallels]) {
-      for (const [x, , z] of line) closeTo(Math.hypot(x, z), p.radius, 1e-6);
-    }
-  });
-
-  it('cone graticule apex lines meet at the cone tip', () => {
-    const p = computeAuxSurfaceParams('conic', 0, 30, 1);
-    if (p.kind !== 'cone') throw new Error('expected cone');
-    const { meridians } = computeAuxGraticule(p);
-    for (const line of meridians) {
-      closeTo(line[0][0], 0, 1e-6);
-      closeTo(line[0][2], 0, 1e-6);
-      closeTo(line[0][1], p.height / 2, 1e-6);
-    }
-  });
-
-  it('plane graticule is a polar disk grid within the plane radius', () => {
-    const p = computeAuxSurfaceParams('azimuthal', 10, 20, 1);
-    if (p.kind !== 'plane') throw new Error('expected plane');
-    const { meridians, parallels } = computeAuxGraticule(p);
-    const radius = p.size / 2;
-    // all points lie within the disk radius and in the local XY plane (z=0)
-    for (const line of [...meridians, ...parallels]) {
-      for (const [x, y, z] of line) {
-        expect(Math.hypot(x, y)).toBeLessThanOrEqual(radius + 1e-6);
-        closeTo(z, 0, 1e-6);
+  it('keeps a cylinder graticule on its radius', () => {
+    const surface = computeAuxSurfaceParams('cylindrical', 30, 0, 1.05);
+    if (surface.kind !== 'cylinder') throw new Error('expected cylinder');
+    const { meridians, parallels } = computeAuxGraticule(surface);
+    expect(meridians).toHaveLength(16);
+    expect(parallels).toHaveLength(8);
+    for (const loop of [...meridians, ...parallels]) {
+      for (const point of loop) {
+        closeTo(radiusFromY(point), surface.radius, 1e-9);
+        expect(Math.abs(point[1])).toBeLessThanOrEqual(surface.height / 2 + 1e-9);
       }
     }
-    // radial spokes (meridians) start at the disk centre
-    for (const line of meridians) {
-      closeTo(line[0][0], 0, 1e-6);
-      closeTo(line[0][1], 0, 1e-6);
+  });
+
+  it('keeps a cone graticule on the cone and starts meridians at the apex', () => {
+    const surface = computeAuxSurfaceParams('conic', 0, 30, 1);
+    if (surface.kind !== 'cone') throw new Error('expected cone');
+    const { meridians, parallels } = computeAuxGraticule(surface);
+    for (const loop of parallels) {
+      for (const point of loop) {
+        closeTo(
+          radiusFromY(point),
+          Math.abs(surface.apexY - point[1]) * Math.tan(degToRad(30)),
+          1e-6,
+        );
+      }
     }
-    // the outermost parallel is a full circle of the disk radius
-    const outer = parallels[parallels.length - 1];
-    for (const [x, y] of outer) closeTo(Math.hypot(x, y), radius, 1e-6);
-  });
-});
-
-describe('computeCentralMeridianRays', () => {
-  it('returns RAY_COUNT segments starting at the globe centre (light source)', () => {
-    const segs = computeCentralMeridianRays(base);
-    expect(segs.length).toBe(RAY_COUNT);
-    expect(segs[0][0]).toEqual([0, 0, 0]);
-  });
-
-  it('cylindrical rays touch the aux cylinder', () => {
-    const sf = 1.02;
-    const segs = computeCentralMeridianRays({ ...base, scaleFactor: sf });
-    for (const [, end] of segs) closeTo(Math.hypot(end[0], end[2]), RADIUS * sf, 1e-6);
-  });
-
-  it('azimuthal rays lie on the tangent plane', () => {
-    const lambda0 = 15;
-    const phiOrigin = 25;
-    const segs = computeCentralMeridianRays({ ...base, family: 'azimuthal', lambda0, phiOrigin });
-    const { center, normal } = computeTangentBasis(lambda0, phiOrigin, RADIUS);
-    for (const [, end] of segs) {
-      const d = [end[0] - center[0], end[1] - center[1], end[2] - center[2]];
-      const dot = d[0] * normal[0] + d[1] * normal[1] + d[2] * normal[2];
-      closeTo(dot, 0, 1e-6);
+    for (const meridian of meridians) {
+      closeTo(meridian[0][0], 0, 1e-9);
+      closeTo(meridian[0][1], surface.apexY, 1e-9);
+      closeTo(meridian[0][2], 0, 1e-9);
+      closeTo(meridian[1][1], surface.baseY, 1e-9);
+      closeTo(radiusFromY(meridian[1]), surface.baseRadius, 1e-9);
     }
   });
 
-  it('conic rays lie on the aux cone lateral surface', () => {
-    const phiOrigin = 40;
-    const segs = computeCentralMeridianRays({ ...base, family: 'conic', phiOrigin });
-    const sp = (Math.abs(phiOrigin) < 10 ? 30 : Math.abs(phiOrigin)) * (Math.PI / 180);
-    const apex = RADIUS / Math.sin(sp);
-    const sgn = phiOrigin < 0 ? -1 : 1;
-    for (const [, end] of segs) {
-      const endR = Math.hypot(end[0], end[2]);
-      closeTo(endR, Math.abs(sgn * apex - end[1]) * Math.tan(sp), 1e-6);
+  it('keeps an azimuthal graticule in the tangent plane', () => {
+    const surface = computeAuxSurfaceParams('azimuthal', 10, 20, 1);
+    if (surface.kind !== 'plane') throw new Error('expected plane');
+    const { meridians, parallels } = computeAuxGraticule(surface);
+    const half = surface.size / 2;
+    for (const loop of [...meridians, ...parallels]) {
+      for (const point of loop) {
+        closeTo(dot(point, surface.normal), RADIUS, 1e-6);
+        const delta: Vec3 = [
+          point[0] - surface.center[0],
+          point[1] - surface.center[1],
+          point[2] - surface.center[2],
+        ];
+        expect(Math.hypot(delta[0], delta[1], delta[2])).toBeLessThanOrEqual(half + 1e-6);
+      }
+    }
+    for (const meridian of meridians) {
+      closeTo(meridian[0][0], surface.center[0], 1e-9);
+      closeTo(meridian[0][1], surface.center[1], 1e-9);
+      closeTo(meridian[0][2], surface.center[2], 1e-9);
     }
   });
 
-  it('cylindrical ray endpoints are invariant under falseNorthing (map and cy shift together)', () => {
-    const a = computeCentralMeridianRays(base);
-    const b = computeCentralMeridianRays({ ...base, falseNorthing: 50 });
-    for (let i = 0; i < a.length; i++) {
-      expect(b[i][1][0]).toBeCloseTo(a[i][1][0], 9);
-      expect(b[i][1][1]).toBeCloseTo(a[i][1][1], 9);
-      expect(b[i][1][2]).toBeCloseTo(a[i][1][2], 9);
-    }
+  it('respects custom segment counts', () => {
+    const surface = computeAuxSurfaceParams('cylindrical', 0, 0, 1);
+    const graticule = computeAuxGraticule(surface, 4, 2);
+    expect(graticule.meridians).toHaveLength(4);
+    expect(graticule.parallels).toHaveLength(3);
   });
 });
 
 describe('computeAuxSphereIntersections', () => {
-  it('cylinder of radius < R intersects the sphere in two circles', () => {
+  it('a tangent cylinder at the equator has one circle', () => {
+    const rings = computeAuxSphereIntersections('cylindrical', 0, 0, 1);
+    expect(rings).toHaveLength(1);
+    for (const [x, y, z] of rings[0]) {
+      closeTo(Math.hypot(x, y, z), RADIUS, 1e-6);
+      closeTo(y, 0, 1e-9);
+    }
+  });
+
+  it('an immersed cylinder has two circles on the sphere', () => {
     const rings = computeAuxSphereIntersections('cylindrical', 0, 0, 0.9);
-    expect(rings.length).toBe(2);
+    expect(rings).toHaveLength(2);
     for (const ring of rings) {
       for (const [x, y, z] of ring) closeTo(Math.hypot(x, y, z), RADIUS, 1e-6);
     }
   });
 
-  it('cylinder of radius = R is tangent (one circle)', () => {
-    const rings = computeAuxSphereIntersections('cylindrical', 0, 0, 1);
-    expect(rings.length).toBe(1);
+  it('a cylinder enclosing the sphere has no circles', () => {
+    expect(computeAuxSphereIntersections('cylindrical', 0, 0, 1.1)).toHaveLength(0);
   });
 
-  it('cylinder of radius > R does not touch the sphere (none)', () => {
-    const rings = computeAuxSphereIntersections('cylindrical', 0, 0, 1.1);
-    expect(rings.length).toBe(0);
+  it('a secant cylinder at φ₀ intersects at ±φ₀', () => {
+    const rings = computeAuxSphereIntersections('cylindrical', 0, 45, 1);
+    expect(rings).toHaveLength(2);
+    const heights = rings.map((ring) => ring[0][1]).sort((a, b) => a - b);
+    closeTo(heights[0], -RADIUS * Math.sin(degToRad(45)), 1e-6);
+    closeTo(heights[1], RADIUS * Math.sin(degToRad(45)), 1e-6);
   });
 
-  it('cone tangent at the standard parallel yields one circle', () => {
+  it('a tangent cone at its standard parallel has one circle', () => {
     const rings = computeAuxSphereIntersections('conic', 0, 30, 1);
-    expect(rings.length).toBe(1);
-  });
-
-  it('azimuthal marker is a small ring on the sphere at the tangent point', () => {
-    const rings = computeAuxSphereIntersections('azimuthal', 15, 25, 1);
-    expect(rings.length).toBe(1);
-    const ring = rings[0];
-    // every marker point lies ON the sphere surface (radius R from origin)
-    for (const [x, y, z] of ring) closeTo(Math.hypot(x, y, z), RADIUS, 1e-6);
-    // and within the small angular cap around the tangent point (15°, 25°)
-    const v = lonLatToVec3(15, 25, RADIUS);
-    const maxChord = 2 * RADIUS * Math.sin((4 * Math.PI) / 180 / 2) + 1e-6;
-    for (const [x, y, z] of ring) {
-      expect(Math.hypot(x - v[0], y - v[1], z - v[2])).toBeLessThanOrEqual(maxChord + 1e-6);
-    }
-  });
-});
-
-describe('lonLatToVec3 edge cases', () => {
-  it('maps the north pole to +Y', () => {
-    const [x, y, z] = lonLatToVec3(0, 90, RADIUS);
-    closeTo(x, 0);
-    closeTo(z, 0);
-    closeTo(y, RADIUS);
-  });
-
-  it('maps the south pole to -Y regardless of longitude', () => {
-    for (const lon of [0, 45, 180, -90]) {
-      const [x, y, z] = lonLatToVec3(lon, -90, RADIUS);
-      closeTo(x, 0);
-      closeTo(z, 0);
-      closeTo(y, -RADIUS);
-    }
-  });
-
-  it('treats longitude 180 and -180 identically', () => {
-    const a = lonLatToVec3(180, 30, RADIUS);
-    const b = lonLatToVec3(-180, 30, RADIUS);
-    for (let i = 0; i < 3; i++) closeTo(a[i], b[i], 1e-9);
-  });
-
-  it('places every point exactly on the sphere of the given radius', () => {
-    for (const [lon, lat] of [[0, 0], [123, -45], [-77, 60], [360, 0], [-200, 10]]) {
-      const [x, y, z] = lonLatToVec3(lon, lat, RADIUS);
+    expect(rings).toHaveLength(1);
+    for (const [x, y, z] of rings[0]) {
       closeTo(Math.hypot(x, y, z), RADIUS, 1e-6);
+      closeTo(y, RADIUS * Math.sin(degToRad(30)), 1e-6);
     }
   });
 
-  it('honours a custom radius', () => {
-    const [x, y, z] = lonLatToVec3(0, 0, 2.5);
-    closeTo(Math.hypot(x, y, z), 2.5, 1e-9);
+  it('an immersed cone has two circles, a detached cone none', () => {
+    expect(computeAuxSphereIntersections('conic', 0, 30, 0.9)).toHaveLength(2);
+    expect(computeAuxSphereIntersections('conic', 0, 30, 1.1)).toHaveLength(0);
+  });
+
+  it('a southern cone intersects at the negative standard parallel', () => {
+    const rings = computeAuxSphereIntersections('conic', 0, -40, 1);
+    expect(rings).toHaveLength(1);
+    closeTo(rings[0][0][1], -RADIUS * Math.sin(degToRad(40)), 1e-6);
+  });
+
+  it('the conic cylinder limit uses cylinder intersections', () => {
+    expect(computeAuxSphereIntersections('conic', 0, 5, 1)).toHaveLength(2);
+    expect(computeAuxSphereIntersections('conic', 0, 5, 1.1)).toHaveLength(0);
+  });
+
+  it('an azimuthal plane has a small marker ring on the sphere', () => {
+    const rings = computeAuxSphereIntersections('azimuthal', 15, 25, 1);
+    expect(rings).toHaveLength(1);
+    const center = lonLatToVec3(15, 25, RADIUS);
+    for (const [x, y, z] of rings[0]) {
+      closeTo(Math.hypot(x, y, z), RADIUS, 1e-6);
+      const chord = Math.hypot(x - center[0], y - center[1], z - center[2]);
+      expect(chord).toBeLessThanOrEqual(2 * RADIUS * Math.sin(degToRad(4) / 2) + 1e-6);
+    }
   });
 });
 
-describe('computeTangentBasis orthonormality', () => {
-  const checkOrthonormal = (b: { normal: number[]; east: number[]; north: number[] }) => {
-    const dot = (u: number[], v: number[]) => u[0] * v[0] + u[1] * v[1] + u[2] * v[2];
-    const norm = (u: number[]) => Math.hypot(u[0], u[1], u[2]);
-    for (const v of [b.normal, b.east, b.north]) closeTo(norm(v), 1, 1e-9);
-    closeTo(dot(b.normal, b.east), 0, 1e-9);
-    closeTo(dot(b.normal, b.north), 0, 1e-9);
-    closeTo(dot(b.east, b.north), 0, 1e-9);
-  };
-
-  it('is orthonormal for a northern-hemisphere tangent point', () => {
-    checkOrthonormal(computeTangentBasis(0, 45));
+describe('computeCentralMeridianRays', () => {
+  it('returns RAY_COUNT segments, each starting on the globe surface', () => {
+    const rays = computeCentralMeridianRays(base);
+    expect(rays).toHaveLength(RAY_COUNT);
+    for (const [start] of rays) {
+      closeTo(Math.hypot(start[0], start[1], start[2]), RADIUS, 1e-9);
+    }
+    const firstLat = (Math.asin(rays[0][0][1] / RADIUS) * 180) / Math.PI;
+    const lastLat =
+      (Math.asin(rays[rays.length - 1][0][1] / RADIUS) * 180) / Math.PI;
+    closeTo(firstLat, -RAY_LAT_MAX, 1e-9);
+    closeTo(lastLat, RAY_LAT_MAX, 1e-9);
   });
 
-  it('is orthonormal for a southern-hemisphere tangent point', () => {
-    checkOrthonormal(computeTangentBasis(0, -45));
+  it('keeps cylindrical ray endpoints on the cylinder', () => {
+    const scaleFactor = 0.9;
+    const surface = computeAuxSurfaceParams('cylindrical', 0, 0, scaleFactor);
+    if (surface.kind !== 'cylinder') throw new Error('expected cylinder');
+    const rays = computeCentralMeridianRays({ ...base, scaleFactor });
+    for (const [, end] of rays) {
+      closeTo(radiusFromY(end), surface.radius, 1e-9);
+      expect(Math.abs(end[1])).toBeLessThanOrEqual(surface.height / 2 + 1e-9);
+    }
   });
 
-  it('is orthonormal at the poles', () => {
-    checkOrthonormal(computeTangentBasis(0, 90));
-    checkOrthonormal(computeTangentBasis(0, -90));
+  it('keeps azimuthal ray endpoints in the tangent plane and inside its size', () => {
+    const lambda0 = 15;
+    const phiOrigin = 25;
+    const surface = computeAuxSurfaceParams('azimuthal', lambda0, phiOrigin, 1);
+    if (surface.kind !== 'plane') throw new Error('expected plane');
+    const rays = computeCentralMeridianRays({
+      ...base,
+      family: 'azimuthal',
+      lambda0,
+      phiOrigin,
+    });
+    for (const [, end] of rays) {
+      closeTo(dot(end, surface.normal), RADIUS, 1e-6);
+      const delta: Vec3 = [
+        end[0] - surface.center[0],
+        end[1] - surface.center[1],
+        end[2] - surface.center[2],
+      ];
+      expect(Math.hypot(delta[0], delta[1], delta[2])).toBeLessThanOrEqual(
+        surface.size / 2 + 1e-6,
+      );
+    }
   });
 
-  it('points the normal outward to the tangent point direction', () => {
-    const b = computeTangentBasis(60, 30);
-    const t = lonLatToVec3(60, 30, 1);
-    const dot = b.normal[0] * t[0] + b.normal[1] * t[1] + b.normal[2] * t[2];
-    closeTo(dot, 1, 1e-9);
-  });
-});
-
-describe('computeAuxSurfaceParams surface-kind invariants', () => {
-  it('cylindrical: radius is R·scaleFactor and rotationY follows lambda0', () => {
-    const p = computeAuxSurfaceParams('cylindrical', 30, 0, 1.05);
-    if (p.kind !== 'cylinder') throw new Error('expected cylinder');
-    expect(p.radius).toBeCloseTo(RADIUS * 1.05, 9);
-    expect(p.rotationY).toBeCloseTo((30 * Math.PI) / 180, 9);
+  it('keeps conic ray endpoints on the cone', () => {
+    const phiOrigin = 40;
+    const surface = computeAuxSurfaceParams('conic', 0, phiOrigin, 1);
+    if (surface.kind !== 'cone') throw new Error('expected cone');
+    const rays = computeCentralMeridianRays({ ...base, family: 'conic', phiOrigin });
+    for (const [, end] of rays) {
+      const expectedRadius =
+        Math.abs(surface.apexY - end[1]) * Math.tan(degToRad(phiOrigin));
+      closeTo(radiusFromY(end), expectedRadius, 1e-6);
+      expect(end[1]).toBeGreaterThanOrEqual(Math.min(surface.apexY, surface.baseY) - 1e-9);
+      expect(end[1]).toBeLessThanOrEqual(Math.max(surface.apexY, surface.baseY) + 1e-9);
+    }
   });
 
-  it('conic northern: positive positionY, flip +1', () => {
-    const p = computeAuxSurfaceParams('conic', 0, 45, 1);
-    if (p.kind !== 'cone') throw new Error('expected cone');
-    expect(p.positionY).toBeGreaterThan(0);
-    expect(p.flip).toBe(1);
+  it('keeps southern conic ray endpoints on the southern cone', () => {
+    const phiOrigin = -40;
+    const surface = computeAuxSurfaceParams('conic', 0, phiOrigin, 1);
+    if (surface.kind !== 'cone') throw new Error('expected cone');
+    expect(surface.sign).toBe(-1);
+    const rays = computeCentralMeridianRays({ ...base, family: 'conic', phiOrigin });
+    for (const [, end] of rays) {
+      closeTo(
+        radiusFromY(end),
+        Math.abs(surface.apexY - end[1]) * Math.tan(degToRad(40)),
+        1e-6,
+      );
+    }
   });
 
-  it('conic southern: negative positionY, flip -1', () => {
-    const p = computeAuxSurfaceParams('conic', 0, -45, 1);
-    if (p.kind !== 'cone') throw new Error('expected cone');
-    expect(p.positionY).toBeLessThan(0);
-    expect(p.flip).toBe(-1);
+  it('handles a single requested ray and a custom count', () => {
+    const single = computeCentralMeridianRays({ ...base, rayCount: 1 });
+    expect(single).toHaveLength(1);
+    closeTo(single[0][0][1], 0, 1e-9);
+
+    const seven = computeCentralMeridianRays({ ...base, rayCount: 7 });
+    expect(seven).toHaveLength(7);
   });
 
-  it('azimuthal: a tangent plane whose normal points outward', () => {
-    const p = computeAuxSurfaceParams('azimuthal', 0, 30, 1);
-    if (p.kind !== 'plane') throw new Error('expected plane');
-    const t = lonLatToVec3(0, 30, 1);
-    const dot = p.normal[0] * t[0] + p.normal[1] * t[1] + p.normal[2] * t[2];
-    closeTo(dot, 1, 1e-9);
-    expect(p.size).toBeGreaterThan(0);
-  });
-});
-
-describe('computeAuxGraticule', () => {
-  it('returns meridian and parallel loops for a cylinder', () => {
+  it('clamps Mercator ray heights to the finite cylinder', () => {
     const surface = computeAuxSurfaceParams('cylindrical', 0, 0, 1);
-    const g = computeAuxGraticule(surface);
-    expect(g.meridians.length).toBeGreaterThan(0);
-    expect(g.parallels.length).toBeGreaterThan(0);
-    for (const loop of [...g.meridians, ...g.parallels]) {
-      expect(loop.length).toBeGreaterThan(0);
-      for (const [x, y, z] of loop) expect(Number.isFinite(x + y + z)).toBe(true);
+    if (surface.kind !== 'cylinder') throw new Error('expected cylinder');
+    const rays = computeCentralMeridianRays({
+      ...base,
+      distortion: 'conformal',
+      phiOrigin: 0,
+    });
+    for (const [, end] of rays) {
+      expect(Math.abs(end[1])).toBeLessThanOrEqual(surface.height / 2 + 1e-9);
     }
   });
 
-  it('returns loops for a cone and a plane too', () => {
-    for (const family of ['conic', 'azimuthal'] as const) {
-      const surface = computeAuxSurfaceParams(family, 0, family === 'azimuthal' ? 30 : 45, 1);
-      const g = computeAuxGraticule(surface);
-      expect(g.meridians.length).toBeGreaterThan(0);
-      expect(g.parallels.length).toBeGreaterThan(0);
+  it('follows lambda0 and the new world convention', () => {
+    const rays = computeCentralMeridianRays({ ...base, lambda0: 90 });
+    for (const [start, end] of rays) {
+      closeTo(Math.atan2(start[0], start[2]), Math.PI / 2, 1e-9);
+      closeTo(Math.atan2(end[0], end[2]), Math.PI / 2, 1e-9);
+      expect(start[0]).toBeGreaterThan(0);
     }
-  });
-});
-
-describe('computeTangencyRing', () => {
-  it('returns a non-empty, finite points array for every surface kind', () => {
-    const expectedKind = { cylindrical: 'cylinder', conic: 'cone', azimuthal: 'plane' } as const;
-    for (const family of ['cylindrical', 'conic', 'azimuthal'] as const) {
-      const ring = computeTangencyRing(family, 0, family === 'azimuthal' ? 30 : 45, 1);
-      expect(ring.kind).toBe(expectedKind[family]);
-      expect(ring.points.length).toBeGreaterThan(0);
-      for (const [x, y, z] of ring.points) {
-        expect(Number.isFinite(x)).toBe(true);
-        expect(Number.isFinite(y)).toBe(true);
-        expect(Number.isFinite(z)).toBe(true);
-      }
-    }
-  });
-
-  it('azimuthal ring lies in the local tangent plane and scales with scaleFactor', () => {
-    const small = computeTangencyRing('azimuthal', 0, 30, 1);
-    const big = computeTangencyRing('azimuthal', 0, 30, 1.1);
-    for (const [, , z] of small.points) expect(z).toBeCloseTo(0, 6);
-    const r1 = Math.hypot(small.points[0][0], small.points[0][1]);
-    const r2 = Math.hypot(big.points[0][0], big.points[0][1]);
-    expect(r2).toBeCloseTo(r1 * 1.1, 4);
-  });
-
-  it('cylindrical ring sits at the standard-parallel height and radius R·scaleFactor', () => {
-    const ring = computeTangencyRing('cylindrical', 0, 45, 1.1);
-    const y = RADIUS * Math.sin((45 * Math.PI) / 180);
-    for (const [x, yy, z] of ring.points) {
-      expect(yy).toBeCloseTo(y, 6);
-      expect(Math.hypot(x, z)).toBeCloseTo(RADIUS * 1.1, 6);
-    }
-  });
-});
-
-describe('computeAuxSphereIntersections edge cases', () => {
-  it('produces two circles when the cylinder is immersed inside the sphere', () => {
-    const circles = computeAuxSphereIntersections('cylindrical', 0, 0, 0.5);
-    expect(circles.length).toBe(2);
-    for (const c of circles) {
-      for (const [x, y, z] of c) closeTo(Math.hypot(x, y, z), RADIUS, 1e-6);
-    }
-  });
-
-  it('produces no circles when the cylinder encloses the sphere', () => {
-    const circles = computeAuxSphereIntersections('cylindrical', 0, 0, 1.3);
-    expect(circles.length).toBe(0);
-  });
-
-  it('produces one tangent circle when the cylinder just touches the sphere', () => {
-    const circles = computeAuxSphereIntersections('cylindrical', 0, 0, 1);
-    expect(circles.length).toBe(1);
-    const c = circles[0];
-    for (const [x, y, z] of c) closeTo(Math.hypot(x, y, z), RADIUS, 1e-6);
-  });
-
-  it('azimuthal tangent plane yields exactly one marker ring on the sphere', () => {
-    const circles = computeAuxSphereIntersections('azimuthal', 0, 30, 1);
-    expect(circles.length).toBe(1);
-    for (const [x, y, z] of circles[0]) closeTo(Math.hypot(x, y, z), RADIUS, 1e-6);
-  });
-
-  it('conic immersed gives two circles; enclosing gives none; all on the sphere', () => {
-    const immersed = computeAuxSphereIntersections('conic', 0, 45, 0.5);
-    expect(immersed.length).toBe(2);
-    for (const c of immersed) {
-      expect(c.length).toBeGreaterThan(0);
-      for (const [x, y, z] of c) closeTo(Math.hypot(x, y, z), RADIUS, 1e-6);
-    }
-
-    const enclosing = computeAuxSphereIntersections('conic', 0, 45, 1.5);
-    expect(enclosing.length).toBe(0);
-  });
-});
-
-
-describe('computeCone / coneAxialHeight', () => {
-  it('coneAxialHeight at the standard parallel equals the sphere height there', () => {
-    const sp = (30 * Math.PI) / 180;
-    const cone = computeCone(30, RADIUS, 1);
-    closeTo(coneAxialHeight(sp, cone, RADIUS), RADIUS * Math.sin(sp), 1e-6);
-  });
-
-  it('southern standard parallel yields a downward (negative) cone position', () => {
-    const cone = computeCone(-45, RADIUS, 1);
-    expect(cone.sign).toBe(-1);
-    expect(cone.positionY).toBeLessThan(0);
-  });
-
-  it('cone base radius scales linearly with scaleFactor', () => {
-    const c1 = computeCone(45, RADIUS, 1);
-    const c2 = computeCone(45, RADIUS, 1.1);
-    expect(c2.baseRadius).toBeCloseTo(c1.baseRadius * 1.1, 6);
-  });
-
-  it('cone apex magnitude is radius / sin(standard parallel)', () => {
-    const cone = computeCone(45, RADIUS, 1);
-    closeTo(cone.apex, RADIUS / Math.sin((45 * Math.PI) / 180), 1e-9);
   });
 });

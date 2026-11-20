@@ -1,35 +1,42 @@
-// Shared numeric constants and pure helpers for projection / 3D geometry math.
+// Shared numeric constants and small pure helpers for the projection maths.
 // Single source of truth so magic numbers never drift between the 2D map
-// (projectionMapper) and the 3D scene (auxSurfaceGeometry, Rays, Globe).
+// (projectionMapper) and the 3D scene (auxSurfaceGeometry / Globe / Rays).
 
-// Pixel <-> world-unit coupling. The 2D projection is built with a fixed
-// `scale(100)`; the 3D helpers convert pixels to world units via radius/100 so
-// the unrolled map width wraps exactly around the auxiliary surface.
+// ---- 2D pixel space -------------------------------------------------------
+// The 2D projection is built with a fixed `scale(MAP_SCALE)` and translated to
+// (VIEW_CENTER_X, VIEW_CENTER_Y). The 3D helpers convert pixels to world units
+// via radius / MAP_SCALE so the unrolled map wraps around the auxiliary figure.
 export const MAP_SCALE = 100;
-
-// View-centre translate applied by getD3Projection (spec §4). The 3D ray math
-// reuses VIEW_CENTER_Y to stay aligned with the 2D pixel space.
 export const VIEW_CENTER_X = 400;
 export const VIEW_CENTER_Y = 300;
-
-// Latitude band used to clip the fit target (a full Sphere is infinite for
-// conic conformal, where the pole maps to infinity).
-export const CLIP_LAT = 85;
 
 // Uniform margin (px) used when fitting the 2D map to its viewport.
 export const FIT_MARGIN = 16;
 
+// Latitude band used to clip the fit target for cylindrical projections (a
+// full Sphere is infinite for Mercator, where the poles map to infinity).
+export const CLIP_LAT = 85;
+
+// Conic maps are fitted to a latitude band centred on their standard parallel:
+// the far pole is singular for the conformal case, so fitting the whole sphere
+// would collapse the visible map to a tiny strip.
+export const CONIC_FIT_SPAN_DEG = 75;
+
+// Azimuthal conformal (stereographic) maps the antipode to infinity. Fit a
+// spherical cap instead of the whole sphere so the map stays usable.
+export const AZIMUTHAL_FIT_CAP_DEG = 100;
+
+// ---- 3D world -------------------------------------------------------------
 // Sphere radius in 3D world units (single source for Globe + aux surfaces).
 export const RADIUS = 10;
 
-// Number of rays in the central-meridian fan.
+// Number of rays in the central-meridian fan and the latitude range they cover.
+// The poles are excluded because several projections are singular there.
 export const RAY_COUNT = 20;
+export const RAY_LAT_MAX = 85;
 
 // Auxiliary-surface sizing, expressed relative to RADIUS.
 export const AUX_LENGTH = 2.6; // cylinder height / plane size factor
-export const CONE_Y_BASE = 0.35; // cone base offset from sphere centre
-export const RING_RADIUS = 0.45; // tangency-ring radius factor (azimuthal)
-export const AZIMUTHAL_POINT_DEG = 4; // angular radius (deg) of the point marker at the azimuthal tangency
 
 // Globe render inflation: coastlines drawn slightly above the sphere surface.
 export const GLOBE_INFLATE = 1.002;
@@ -37,12 +44,35 @@ export const GLOBE_INFLATE = 1.002;
 // Segment counts for circular geometry.
 export const RING_SEGMENTS = 96;
 
-// Conic standard-parallel fallback. The store has no phi1/phi2, so a single
-// tangent parallel is placed at |phiOrigin|; near the equator a cone is
-// degenerate, so it falls back to STD_PARALLEL_FALLBACK degrees. Magnitude so a
-// southern phiOrigin yields a cone pointing south.
-export const STD_PARALLEL_MIN_ABS = 10;
-export const STD_PARALLEL_FALLBACK = 30;
+// ---- Parallels / clamps ---------------------------------------------------
+// A normal cylindrical projection cannot use a standard parallel at the pole.
+export const CYLINDER_MAX_PARALLEL = 85;
 
-export const standardParallelDeg = (phiOrigin: number): number =>
-  Math.abs(phiOrigin) < STD_PARALLEL_MIN_ABS ? STD_PARALLEL_FALLBACK : Math.abs(phiOrigin);
+// A normal conic projection degenerates to a cylinder as its standard parallel
+// approaches 0 (the apex runs to infinity), so the 3D surface switches to the
+// cylinder limit below this threshold. Near the pole the cone is truncated so
+// its base radius stays finite.
+export const CONE_MIN_PARALLEL = 10;
+export const CONE_MAX_PARALLEL = 85;
+
+// Cone immersion: shifting the cone along its axis by (scaleFactor - 1) * this
+// many sphere radii models "погружение". Negative shift (sf < 1) makes the cone
+// secant (two intersection circles); positive shift (sf > 1) detaches it.
+export const CONE_SHIFT_PER_SCALE = 2;
+
+// The cone is cut off at this radius (in sphere radii) so near-polar cones stay
+// a finite, visible cap instead of an enormous disk.
+export const CONE_MAX_RADIUS_FACTOR = AUX_LENGTH;
+
+// Base offset of the cone from the sphere centre (in sphere radii).
+export const CONE_Y_BASE = 0.35;
+
+// Angular radius (deg) of the small marker drawn at an azimuthal tangency point.
+export const AZIMUTHAL_POINT_DEG = 4;
+
+// ---- Pure helpers ---------------------------------------------------------
+export const clamp = (value: number, min: number, max: number): number =>
+  Math.min(max, Math.max(min, value));
+
+export const degToRad = (deg: number): number => (deg * Math.PI) / 180;
+export const radToDeg = (rad: number): number => (rad * 180) / Math.PI;

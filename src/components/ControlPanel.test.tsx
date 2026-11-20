@@ -1,82 +1,95 @@
-import { describe, it, expect, beforeEach } from 'vitest';
-import { render, screen, fireEvent } from '@testing-library/react';
+import { beforeEach, describe, expect, it } from 'vitest';
+import { fireEvent, render, screen } from '@testing-library/react';
 import ControlPanel from './ControlPanel';
-import { useAppStore } from '../store/useAppStore';
+import { defaultParamsForFamily, useAppStore } from '../store/useAppStore';
 
 describe('ControlPanel', () => {
   beforeEach(() => {
     useAppStore.setState({
-      family: 'cylindrical',
-      distortion: 'conformal',
-      lambda0: 0,
-      phiOrigin: 0,
-      scaleFactor: 1,
-      falseEasting: 0,
-      falseNorthing: 0,
+      ...defaultParamsForFamily('cylindrical'),
       showTissot: false,
-      geoJsonData: null,
+      showBorders: false,
+      detailedMap: false,
     });
   });
 
-  it('renders family tabs, distortion control and the EPSG button', () => {
+  it('renders family tabs, the distortion control and the EPSG button', () => {
     render(<ControlPanel />);
     expect(screen.getByRole('button', { name: 'Цилиндрическая' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Коническая' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Азимутальная' })).toBeTruthy();
     expect(screen.getByText('Матмодель')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Библиотека EPSG' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Сбросить параметры' })).toBeTruthy();
   });
 
-  it('updates store.lambda0 when the meridian slider changes', () => {
+  it('updates the central meridian slider', () => {
     render(<ControlPanel />);
-    const slider = screen.getByRole('slider', { name: 'Центральный меридиан' }) as HTMLInputElement;
+    const slider = screen.getByRole('slider', {
+      name: 'Центральный меридиан',
+    }) as HTMLInputElement;
     fireEvent.change(slider, { target: { value: '60' } });
     expect(useAppStore.getState().lambda0).toBe(60);
   });
 
-  it('updates store.family and resets to the family default distortion when a family tab is clicked', () => {
+  it('updates the latitude slider', () => {
+    render(<ControlPanel />);
+    fireEvent.change(screen.getByRole('slider', { name: 'Широта начала отсчёта' }), {
+      target: { value: '-25' },
+    });
+    expect(useAppStore.getState().phiOrigin).toBe(-25);
+  });
+
+  it('updates the immersion scale and shows two decimals', () => {
+    render(<ControlPanel />);
+    fireEvent.change(screen.getByRole('slider', { name: 'Масштаб фигуры' }), {
+      target: { value: '1.05' },
+    });
+    expect(useAppStore.getState().scaleFactor).toBe(1.05);
+    expect(screen.getByText('1.05')).toBeTruthy();
+  });
+
+  it('switches family and resets to the family default distortion', () => {
     render(<ControlPanel />);
     fireEvent.click(screen.getByRole('button', { name: 'Азимутальная' }));
-    const s = useAppStore.getState();
-    expect(s.family).toBe('azimuthal');
-    expect(s.distortion).toBe('equalArea');
-    expect(s.lambda0).toBe(0);
-    expect(s.phiOrigin).toBe(0);
-    expect(s.scaleFactor).toBe(1);
+    const state = useAppStore.getState();
+    expect(state.family).toBe('azimuthal');
+    expect(state.distortion).toBe('equalArea');
+    expect(state.lambda0).toBe(0);
+    expect(state.phiOrigin).toBe(0);
+    expect(state.scaleFactor).toBe(1);
   });
 
-  it('resets params to the current family defaults via the reset button', () => {
+  it('resets params to the current family defaults', () => {
     render(<ControlPanel />);
     fireEvent.click(screen.getByRole('button', { name: 'Коническая' }));
-    fireEvent.change(screen.getByRole('slider', { name: 'Центральный меридиан' }), { target: { value: '60' } });
+    fireEvent.change(screen.getByRole('slider', { name: 'Центральный меридиан' }), {
+      target: { value: '60' },
+    });
     expect(useAppStore.getState().lambda0).toBe(60);
+
     fireEvent.click(screen.getByRole('button', { name: 'Сбросить параметры' }));
-    const s = useAppStore.getState();
-    expect(s.family).toBe('conic');
-    expect(s.distortion).toBe('equidistant');
-    expect(s.lambda0).toBe(0);
+    const state = useAppStore.getState();
+    expect(state.family).toBe('conic');
+    expect(state.distortion).toBe('equidistant');
+    expect(state.lambda0).toBe(0);
   });
 
-  it('updates store.distortion when a distortion option is selected', () => {
+  it('changes the distortion through the custom dropdown', () => {
     render(<ControlPanel />);
-    // custom dark dropdown (DistortionSelect), not a native <select>
     fireEvent.click(screen.getByRole('button', { name: 'Равноугольная' }));
     fireEvent.click(screen.getByRole('button', { name: 'Равновеликая' }));
     expect(useAppStore.getState().distortion).toBe('equalArea');
+    expect(useAppStore.getState().family).toBe('cylindrical');
   });
 
-  it('updates store.phiOrigin when the central-latitude slider changes', () => {
-    render(<ControlPanel />);
-    fireEvent.change(screen.getByRole('slider', { name: 'Широта начала отсчета' }), { target: { value: '25' } });
-    expect(useAppStore.getState().phiOrigin).toBe(25);
-  });
-
-  it('applies an EPSG preset from the catalog modal', async () => {
+  it('applies an EPSG preset from the catalog', () => {
     render(<ControlPanel />);
     fireEvent.click(screen.getByRole('button', { name: 'Библиотека EPSG' }));
-    fireEvent.click(screen.getByText('EPSG:53010'));
-    const s = useAppStore.getState();
-    expect(s.family).toBe('cylindrical');
-    expect(s.distortion).toBe('equalArea');
-    expect(s.phiOrigin).toBe(45);
+    fireEvent.click(screen.getByText('EPSG:3031'));
+    const state = useAppStore.getState();
+    expect(state.family).toBe('azimuthal');
+    expect(state.distortion).toBe('conformal');
+    expect(state.phiOrigin).toBe(-90);
   });
 });

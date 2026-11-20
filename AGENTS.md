@@ -1,84 +1,98 @@
 # AGENTS.md
 
 ## Project status
-Working MVP of «Carto-Space» — an interactive cartographic-projection simulator (educational tool showing the 3D Earth ↔ 2D map relationship). Client-side SPA only: **no backend, no external APIs**; all projection math runs in-browser. Product/legacy specs live in `docs/BRD.md` (business, Russian) and `docs/specification.md` (technical, Russian) — they may be out of date; **this `AGENTS.md` is the authoritative implementation reference.** The app UI language must be Russian.
+Working MVP of «Carto-Space» — an interactive cartographic-projection simulator (educational tool showing the 3D Earth ↔ 2D map relationship). Client-side SPA only: **no backend, no external APIs**; all projection math runs in-browser. Product/legacy specs live in `docs/BRD.md` (business, Russian) and `docs/specification.md` (technical, Russian); **this `AGENTS.md` is the authoritative implementation reference.** The app UI language must be Russian.
 
 ## Commands
-Run **directly from the project directory** `/mnt/d/_projects/pet_project/map_project_browser`:
+Run from the project root:
 - `npm run dev` — Vite dev server
 - `npm run build` — `tsc -b && vite build` (typecheck + production build)
 - `npm run lint` — ESLint
 - `npm run test` — Vitest (`vitest run`); `npm run test:watch` for watch mode
 - `npm run preview` — preview the built app
 
+On Windows PowerShell `npm.ps1` may be blocked by execution policy; use `npm.cmd run <script>`.
 Typecheck is part of `build` (`tsc -b`); there is no separate `typecheck` script. `lint` runs before `build` in CI, so lint errors fail the build there.
 
-## Dev workspace / DrvFS workaround (CRITICAL)
-`/mnt/d` is a Windows-mounted drive (9P/DrvFS). `npm install` fails there with `ENOTDIR` on `mkdir node_modules`, and a corrupted `node_modules` dentry cannot be removed from inside the container. We keep a real `node_modules` on the **native Linux filesystem** and symlink it into the project:
-- Native home for deps: `/tmp/opencode/mbp-deps/node_modules`, created via `npm ci` inside `/tmp/opencode/mbp-deps` (that dir also holds `package.json` + `package-lock.json`).
-- In the project dir, `node_modules` is a symlink → `/tmp/opencode/mbp-deps/node_modules`. `eslint.config.js` is a real native copy (or symlink). No other source/config symlinks are needed.
-- `vite.config.ts` sets `server.watch.usePolling` because DrvFS emits no `inotify` events, so Vite's watcher otherwise never sees edits under `/mnt/d` (HMR won't fire). No `preserveSymlinks` is needed — sources are local.
-
-If `/tmp` is wiped, recreate only the native `node_modules`: `mkdir -p /tmp/opencode/mbp-deps && cp package.json package-lock.json /tmp/opencode/mbp-deps/ && cd /tmp/opencode/mbp-deps && npm ci`, then re-link `ln -sfn /tmp/opencode/mbp-deps/node_modules /mnt/d/_projects/pet_project/map_project_browser/node_modules`. **Do NOT run `npm install`/`npm ci` inside `/mnt/d`.**
-
-## Node / toolchain pins (do not upgrade)
-Environment is Node 20.18.0. Toolchain pinned to Node-20.18-compatible set: Vite 6, React 19.1, TypeScript 5.8, Vitest 4. Do **not** upgrade to Vite 8 / TS 6 (require Node ≥20.19). `jsdom` pinned `^25.0.1` — v27 pulls an ESM-only CSS parser that breaks under Node 20.18.
+## Toolchain pins (do not upgrade)
+Vite 6, React 19.1, TypeScript 5.8, Vitest 4, `jsdom` `^25.0.1`. Do not upgrade to Vite 8 / TS 6: they require Node ≥ 20.19, while CI uses Node 20. `jsdom` v27 pulls an ESM-only CSS parser that breaks on older Node 20 releases.
 
 ## Architecture (how it is wired)
-- Single Zustand store `src/store/useAppStore.ts` is the **only** source of truth; UI / 2D / 3D components only read from it or call its actions (`setParam`, `setShowTissot`, `setFamily`, `resetParams`, `applyPreset`, `loadGeoData`). `setFamily(family)` switches the projection class **and resets all params to the family defaults** (`lambda0=0, phiOrigin=0, scaleFactor=1, falseEasting=0, falseNorthing=0`, plus the family-default `distortion`). `resetParams()` does the same reset for the *current* family without changing the family. Default distortion per family (exported as `DEFAULT_DISTORTION`, see `defaultParamsForFamily`): cylindrical → conformal, conic → equidistant, azimuthal → equal-area.
-- `src/utils/projectionMapper.ts` maps (`family` × `distortion`) → a D3 projection, then applies `proj.rotate([-lambda0, -phiOrigin]).scale(MAP_SCALE * scaleFactor).translate([VIEW_CENTER_X + falseEasting, VIEW_CENTER_Y + falseNorthing])` (constants from `constants/geometry.ts`; `MAP_SCALE=100`, `VIEW_CENTER_X=400`, `VIEW_CENTER_Y=300`). Note the **negative** rotation signs. Conic projections use a single tangent parallel `parallels([p, p])` where `p = standardParallelDeg(phiOrigin) = |phiOrigin|`, falling back to `30°` when `|phiOrigin| < 10` (the store dropped `phi1`/`phi2`; the shared `standardParallelDeg` helper keeps this identical to the aux-surface geometry). `fitProjectionToView` overrides scale/translate to fit the 2D map to its container (the fixed `scale(100)` is only used by the 3D ray math). It fits to a **clipped ±85° sphere** (`FIT_SPHERE`), NOT a full `{type:'Sphere'}`: for `geoConicConformal` the pole maps to infinity, so a full-Sphere `fitExtent` collapses the scale to near-zero (the globe renders as an empty half-disk). The clip keeps the fitted scale finite and the map filling the viewport.
-- 2D `src/components/Map2D.tsx`: responsive SVG (measures its container via `ResizeObserver`) whose projection is fitted with `fitProjectionToView` so the globe always fills the viewport with a small uniform margin, regardless of the chosen projection; graticule, coastlines from `land50GeoJson` (≥50m detail), optional country-border layer from `countriesGeoJson`, and optional Tissot indicatrices via `d3Geo.geoCircle().radius(5)` on a 30° grid. The **Индикатрисы Тиссо**, **Детализация карты** and **Границы стран** buttons are always visible together as a single horizontal row in the map's top-right corner. When detail is off, `Map2D` draws the lightweight 110m `geoJsonData` land with 110m borders (`countries110GeoJson`) instead of the 50m datasets. The map's **bottom-right corner** shows a small glass label `Искажение площади: NN%` — the area-weighted area distortion of the current projection settings, computed by `computeAreaDistortion` (in `projectionMapper.ts`): it samples local area-scale factors on a fine lon/lat grid, takes the projection centre `(lambda0, phiOrigin)` — by construction the least-distorted point — as the 100% reference, and reports the mean relative area excess (equal-area projections → ~0%; scale-invariant to `scaleFactor`). Cells that straddle the antimeridian, fold onto themselves, or are stretched far past the centre scale (projection discontinuities) are skipped so they can't masquerade as distortion.
-- 3D scene `src/components/GlobeScene.tsx` composes five thin components (all flat under `components/`, no `Scene3D/` subfolder): `Globe.tsx` (transparent dark sphere with neon-blue **3D-line** coastlines + graticule — NOT the `CanvasTexture`/orthographic variant from spec §6), `AuxSurface.tsx` (fully transparent neon-orange **wireframe** of the developable surface — its own meridians + parallels; cylinder for cylindrical, cone for conic, plane for azimuthal; the azimuthal plane is the projection plane tangent to the globe), `IntersectionDisks.tsx` (hollow white neon rings marking the **actual** intersection of the aux surface with the globe — 0, 1 or 2 circles; a cylinder of radius R·scaleFactor yields two circles when immersed, one when tangent, none when it encloses the sphere; the component renders nothing when the surface does not touch the globe), `LightSource.tsx` (yellow glowing core at the globe centre — the projection's light source), and `Rays.tsx` (yellow light-beam fan from the globe centre to the aux surface). The ray fan is **analytic** (computed from the projection), starts at the globe centre, and renders with `depthTest={false}` so the portion inside the globe stays visible; it renders independently of whether the geo dataset has loaded. `GlobeScene` adds `OrbitControls` (from `@react-three/drei`, `makeDefault`, pan disabled) so the user can rotate/zoom the camera and see the aux surface's true 3D orientation — without it, a tangent plane on the visible hemisphere always appears to face the viewer. The azimuthal aux-plane wireframe rotates its grid points directly by the tangent-basis quaternion (not via the group `quaternion` prop) so its orientation is always correct.
-- `src/utils/auxSurfaceGeometry.ts` is the **single source of truth** for all 3D geometry: `computeAuxSurfaceParams`, `computeAuxGraticule`, `computeTangencyRing`, `computeAuxSphereIntersections` (the real aux-surface↔globe intersection circles), `computeCentralMeridianRays`, `computeTangentBasis`, `lonLatToVec3` (`RADIUS = 10`). Surface, ring, and rays derive from the same math so they can never drift apart. (Replaces the old `rayGeometry.ts`.)
-- `src/constants/designTokens.ts` exports the shared palette `NEON_BLUE` / `NEON_ORANGE` / `NEON_YELLOW` / `NEON_WHITE` / `BG`; both 2D and 3D components import it instead of hard-coding the hex values. `src/constants/geometry.ts` holds shared numeric constants (`MAP_SCALE`, `VIEW_CENTER_X/Y`, `CLIP_LAT`, `FIT_MARGIN`, `RADIUS`, `RAY_COUNT`, aux-surface factors, `STD_PARALLEL_MIN_ABS` / `STD_PARALLEL_FALLBACK`) and the deduplicated `standardParallelDeg` helper — single source so magic numbers never drift between the 2D map and the 3D scene.
-- `src/store/selectors.ts` exposes `useProjectionParams()` (memoized `ProjectionParams` slice) and `useGeoData()` so consumers read the projection state as one object instead of subscribing to every field. `GlobeScene` and `Map2D` use these.
-- `src/utils/threeHelpers.ts` holds `quatFromNormal` (the quaternion that rotates +Z onto a normal), shared by `AuxSurface` and `IntersectionDisks` (was duplicated inline). `AuxSurface` and `IntersectionDisks` now memoize their geometry (`computeAuxSurfaceParams` / `computeAuxGraticule` / `computeTangencyRing`) to match the `Rays` precedent and the "wrap D3/ray math in `useMemo`" hard rule.
-- `src/components/ui/` holds shared styling extracted from `ControlPanel`: `icons.tsx` (all SVG icons), `styles.ts` (`panelClass`, `labelClass`, `activeTab`, `inactiveTab`, `iconBtn`), and `labels.ts` (the Russian `FAMILY_*` / `DISTORTION_*` option lists + label maps, previously duplicated in `ControlPanel` and `EpsgCatalog`). Keep cross-component UI here, not in a component file, to avoid `react-refresh` export warnings.
-- `src/components/Dropdown.tsx` is a generic `Dropdown<T extends string>` (a `button` + popover, variants `button` / `inline`) — it backs the math-model selector in `ControlPanel.tsx` and the EPSG-filter selects in `EpsgCatalog.tsx`. It is unit-tested (`Dropdown.test.tsx`).
-- `src/components/EpsgCatalog.tsx`: modal rendered via `createPortal` to `document.body` (so it isn't trapped by the panel's `backdrop-blur` containing block). Selecting a row calls `applyPreset(row.params)` and closes.
+- Single Zustand store `src/store/useAppStore.ts` is the **only** source of truth; UI / 2D / 3D components only read from it or call its actions. Actions: `setParam(key, value)` for the numeric params (`lambda0`, `phiOrigin`, `scaleFactor`), `setDistortion`, `setShowTissot`, `setShowBorders`, `setDetailedMap`, `setFamily`, `resetParams`, `applyPreset`, `loadGeoData`.
+- `setFamily(family)` switches the projection class **and resets all params to the family defaults** (`lambda0=0, phiOrigin=0, scaleFactor=1`, plus the family-default `distortion`). `resetParams()` does the same reset for the *current* family without changing the family. Default distortion per family (exported as `DEFAULT_DISTORTION`, see `defaultParamsForFamily`): cylindrical → conformal, conic → equidistant, azimuthal → equal-area.
+- `src/utils/projectionMapper.ts` maps (`family` × `distortion`) → a D3 projection:
+  - **cylindrical**: Mercator (conformal), `geoCylindricalEqualArea().parallel(|phiOrigin|)` (equal-area), or a custom secant equirectangular `[λ·cos(|phiOrigin|), φ]` (equidistant). Rotate `[-lambda0, 0]` only; a normal cylinder must not rotate latitude.
+  - **conic**: ConicConformal / ConicEqualArea / ConicEquidistant with **signed** `parallels([phiOrigin, phiOrigin])`, rotate `[-lambda0, 0]`. Negative φ₀ gives a southern cone. `|phiOrigin| < 10°` uses the exact cylinder limit (the apex is at infinity).
+  - **azimuthal**: Stereographic / AzimuthalEqualArea / AzimuthalEquidistant, rotate `[-lambda0, -phiOrigin]` (the tangent point moves to the projection centre).
+  - Standard parallels are clamped to 85° (`CYLINDER_MAX_PARALLEL`, `CONE_MAX_PARALLEL`). The raw projection uses `.scale(MAP_SCALE)` (Mercator secant: `MAP_SCALE·cos(φ₀)`) and `.translate([VIEW_CENTER_X, VIEW_CENTER_Y])`; the fixed scale/translate are used only by the 3D ray maths.
+- `scaleFactor` (0.9…1.1) is **auxiliary-figure immersion only**. It does not alter the 2D projection or zoom the map. `fitProjectionToView` always fits the map to its container with `FIT_MARGIN`.
+- `makeFitTarget(params)` picks a finite fit region: `±85°` latitude band for cylindrical, `φ₀ ± 75°` band for conic, and a `100°` spherical cap for stereographic; other azimuthal projections use the `±85°` band. A full `{type:'Sphere'}` is infinite for Mercator (poles), conic conformal (far pole) and stereographic (antipode), so a full-Sphere `fitExtent` would collapse the map.
+- `src/utils/sphereGeometry.ts` is the **pure math core**: world coordinates (`+Z` = lon 0, `+X` = east, `+Y` = north), `lonLatToVec3`, tangent basis, cylinder/cone parameters, cone–sphere intersections. No Three.js.
+- `src/utils/auxSurfaceGeometry.ts` builds the auxiliary surface, its wireframe graticule in **world coordinates**, real surface↔globe intersection rings, and the central-meridian ray fan. Surface, rings and rays share `sphereGeometry.ts`, so they can never drift apart.
+- 3D scene `src/components/GlobeScene.tsx` composes four thin components (all flat under `components/`): `Globe.tsx` (transparent dark sphere with neon-blue 3D-line coastlines + graticule), `AuxSurface.tsx` (neon-orange wireframe of the developable surface — cylinder/cone/plane), `IntersectionRings.tsx` (white rings where the surface actually meets the globe; 0/1/2 circles, or a small marker at an azimuthal tangency point), and `Rays.tsx` (yellow beams from the **globe surface** to the auxiliary surface). `GlobeScene` adds `OrbitControls` (`makeDefault`, pan disabled) so the user can rotate/zoom and see the surface's true 3D orientation. There is no light-source mesh: rays start on the sphere per BRD §5.3.
+- Cylinder radius is `R·cos(φ₀)·s`; a cone is tangent at `φ₀` and shifted along its axis by `(s−1)·CONE_SHIFT_PER_SCALE` (immersed for `s<1`, detached for `s>1`), truncated at `CONE_MAX_RADIUS_FACTOR`; an azimuthal plane is tangent at `(λ₀, φ₀)` and its size scales with `s`.
+- `src/store/selectors.ts` exposes `useProjectionParams()` (memoized `ProjectionParams` slice), `useMapProjectionParams()` (same without `scaleFactor`, so the 2D map does not re-render on immersion changes) and `useGeoData()` so consumers read data as one object instead of subscribing to every field. `GlobeScene`, `Map2D`, `ControlPanel` use them.
+- `src/components/ui/` holds shared styling extracted from `ControlPanel`: `icons.tsx` (all SVG icons), `styles.ts` (`labelClass`, `activeTab`, `inactiveTab`, `iconBtn`, `iconBtnPlain`, `iconGlow`), and `labels.ts` (Russian `FAMILY_*` / `DISTORTION_*` option lists + label maps). Keep cross-component UI here, not in a component file, to avoid `react-refresh` export warnings.
+- `src/components/Dropdown.tsx` is a generic `Dropdown<T extends string>` (a `button` + popover, variants `button` / `inline`) — it backs the math-model selector in `ControlPanel.tsx` and the EPSG-filter selects in `EpsgCatalog.tsx`. It is unit-tested.
+- `src/components/EpsgCatalog.tsx`: modal rendered via `createPortal` to `document.body` (so it isn't trapped by the panel's `backdrop-blur` containing block). It lists real EPSG CRS whose projection is representable by the nine models; entries that need two standard parallels are marked `≈` (approximation). Selecting a row calls `applyPreset(row.params)` and closes.
 
 ## Store shape (verified in code)
 ```ts
 family: 'cylindrical' | 'conic' | 'azimuthal';
 distortion: 'conformal' | 'equalArea' | 'equidistant';
 lambda0: number;       // -180...180  central meridian
-phiOrigin: number;     // -90...90    central latitude
-scaleFactor: number;   // 0.9...1.1  aux-figure immersion
-falseEasting: number;  // -1000...1000
-falseNorthing: number; // -1000...1000
+phiOrigin: number;     // -90...90    standard parallel / tangent latitude
+scaleFactor: number;   // 0.9...1.1   auxiliary-figure immersion
 showTissot: boolean;
 showBorders: boolean;                 // 2D country-border layer toggle (default false)
-geoJsonData: FeatureCollection | null;      // land-110m, source for the 3D globe
-land50GeoJson: FeatureCollection | null;    // land-50m, 2D base map
-countriesGeoJson: FeatureCollection | null; // countries-50m, 2D border layer (detailed mode)
-countries110GeoJson: FeatureCollection | null; // countries-110m, 2D border layer (lightweight mode)
-detailedMap: boolean;                       // 2D map detail toggle (default false → lightweight 110m land + 110m borders; true → 50m land + 50m borders)
+detailedMap: boolean;                 // 2D map detail toggle (default false)
+geoJsonData: FeatureCollection | null;       // land-110m, 3D globe + lightweight 2D land
+land50GeoJson: FeatureCollection | null;     // land-50m, detailed 2D land
+countriesGeoJson: FeatureCollection | null;  // countries-50m, detailed 2D borders
+countries110GeoJson: FeatureCollection | null; // countries-110m, lightweight 2D borders
+geoDataStatus: 'idle' | 'loading' | 'ready' | 'error';
+geoDataError: string | null;
 ```
-Map data is bundled locally (no runtime/external API, per spec): `public/world-110m.topojson` (Natural Earth 1:110m land, used by the 3D globe), plus `public/land-50m.json` and `public/countries-50m.json` (1:50m, used by the 2D `Map2D`). All three files are **TopoJSON** (`{type:'Topology'}` with `objects.land` / `objects.countries`); despite the `.json` extension they are parsed via `topojson-client`'s `feature()`, not fetched as GeoJSON. `loadGeoData` fetches all three in parallel and stores them separately; a failed fetch for one file does not abort the others. As of the 110m-borders change it also loads `public/countries-110m.json` (Natural Earth 1:110m Admin 0, redistributed via `topojson/world-atlas`) into `countries110GeoJson`. The lightweight 2D map now draws 110m borders (`countries110GeoJson`), while the detailed map keeps 50m borders (`countriesGeoJson`); the **Границы стран** button is always visible and toggles a real border layer in both lightweight and detailed modes. `isEllipsoid` was removed — the model is **spherical** (D3 projections are spherical too; true ellipsoidal support is out of scope for the MVP).
+`falseEasting` / `falseNorthing` were removed: the map auto-fits, so a projected-space translation has no visible effect. `isEllipsoid` was removed — the model is **spherical** (D3 projections are spherical too; ellipsoidal support is out of scope).
+
+Map data is bundled locally (no runtime/external API): `public/world-110m.topojson` (Natural Earth 1:110m land), plus `public/land-50m.json`, `public/countries-50m.json`, `public/countries-110m.json`. All four are **TopoJSON** (`{type:'Topology'}` with `objects.land` / `objects.countries`); despite the `.json` extension they are parsed via `topojson-client`'s `feature()`, not fetched as GeoJSON. `loadGeoData` fetches all four in parallel; one failed file does not abort the others. It is idempotent: a second call while `loading` or after `ready` is a no-op (React StrictMode-safe). If every fetch fails, `geoDataStatus='error'` and `Map2D` shows a retry button.
+
+## 2D map
+`Map2D` measures its container via `ResizeObserver`, fits the projection with `fitProjectionToView`, and memoizes:
+- the D3 `pathGenerator` (projection + fit) on the params and viewport size;
+- land / border / Tissot path strings on the data and `pathGenerator`, so toggling overlays does not re-run D3 path generation for thousands of coordinates.
+
+Layers: graticule (`geoGraticule10`), land (lightweight 110m or detailed 50m), optional country borders (110m/50m), optional Tissot indicatrices (`geoCircle` radius 5° on a staggered 30° grid). The **Индикатрисы Тиссо**, **Детализация карты** and **Границы стран** buttons are always visible together in the map's top-right corner. If the detailed 50m land/borders fail to load, the map falls back to the 110m counterparts instead of blanking.
+
+The map's **bottom-right corner** shows `Искажение площади: NN%` — `computeAreaDistortion(params)` samples local area-scale factors on a 10° lon/lat grid inside the same fit target that sizes the map, discards folded/clipped cells and discontinuity artifacts, and reports the area-weighted mean excess over the least-distorted sampled cell. Equal-area projections → ~0%; the metric is scale-invariant. The azimuthal antipode (a boundary/singularity) is excluded from the sample.
 
 ## Hard rules / conventions (from spec, enforced in code)
-- Strict TypeScript: no `any` in component props; type the TopoJSON `FeatureCollection`.
-- Wrap D3 projection / `pathGenerator` / ray math in `useMemo` — real-time perf requirement, never recompute per frame.
+- Strict TypeScript: no `any` in component props; type TopoJSON/GeoJSON collections.
+- Wrap D3 projection / `pathGenerator` / geometry / ray math in `useMemo` — real-time perf requirement, never recompute per frame.
 - All controls visible at once (no hidden/nested control levels).
 - Earth model is spherical; do not add ellipsoid math.
-- Per spec §9.3, WebGL/`<Canvas>` and SVG `d` attributes are intentionally **not** unit-tested. Existing unit tests cover the store, `projectionMapper`, `auxSurfaceGeometry`, `ControlPanel`, `Map2D`, `EpsgCatalog`, `Dropdown`, and `App`.
+- Do not rotate latitude for cylindrical or conic projections; only azimuthal is oblique.
+- Do not reintroduce `scaleFactor` into the 2D projection/fit (it is 3D immersion).
+- Per spec §9.3, WebGL/`<Canvas>` and SVG `d` attributes are intentionally **not** unit-tested.
 
 ## Gotchas an agent will likely miss
-- **Native `<select>` popups ignore CSS `background` on most browsers (they render white).** The app uses a single custom dark dropdown `src/components/Dropdown.tsx` (a `button` + popover, variants `button` / `inline`) — it backs the math-model selector in `ControlPanel.tsx` and the EPSG-filter selects in `EpsgCatalog.tsx`. It is generic over the option value type. Do NOT replace it with a native `<select>` — keep it custom so the dark theme holds.
-- `falseEasting` / `falseNorthing` exist in the store and projection math but have **no sliders in the UI** (only `lambda0`, `phiOrigin`, `scaleFactor` are exposed). Don't assume they're wired to controls.
+- **Native `<select>` popups ignore CSS `background` on most browsers (they render white).** Use `Dropdown.tsx`; do NOT replace it with a native `<select>`.
 - The three family buttons in `ControlPanel` are a single segmented control (overlapping borders via `-ml-px`, `z-10` on the active one) — keep the segmented look when editing.
-- The EPSG modal is a fixed `920px × 80vh` with `table-fixed` + `<colgroup>` so column widths never shift when filtering. Keep fixed widths when editing that table.
+- The EPSG modal is a fixed `920px × 80vh` (capped by `max-w-[calc(100vw-2rem)]`) with `table-fixed` + `<colgroup>` so column widths never shift when filtering.
+- The EPSG catalog contains **real** authority codes only; do not add invented codes or ESRI codes presented as EPSG. Entries with two standard parallels are marked `approx`.
+- `public/world-110m.topojson`, `land-50m.json`, `countries-50m.json`, `countries-110m.json` are TopoJSON despite the `.json` names. `public/favicon.svg` is the app icon.
+- The 3D coordinate convention is `+Z` = lon 0, `+X` = east, `+Y` = north. Changing `lonLatToVec3` changes both the globe and the aux figure; update the tests.
+- The cone is a **signed** standard parallel: `phiOrigin=-40` is a southern cone, not `|φ₀|` with a flipped group.
 
 ## Design tokens
-- Shared palette in `src/constants/designTokens.ts`: `BG = '#05050A'`; `NEON_BLUE = '#00e5ff'` (globe, coastlines, active text); `NEON_ORANGE = '#ff6a00'` (aux surface wireframe); `NEON_YELLOW = '#ffe600'` (light source + projection rays); `NEON_WHITE = '#ffffff'` (intersection disks). Import these — do not hard-code the hex values in components.
-- Glass panels: `bg-white/5 backdrop-blur-md border-white/10`. Body text `text-gray-300`; active `text-[#00e5ff]`. Aesthetic: dark "spaceship control panel" with high-contrast neon accents. The three top-level interface regions — `ControlPanel`, `GlobeScene` (left column) and `Map2D` (right) — have **no** glass panel background; they are separated only by thin `border-white/10` divider lines (`border-t` between `ControlPanel` and `GlobeScene`, `border-l` between the left column and `Map2D`). Only inner controls (Dropdown, EPSG modal) keep the glass look.
+`src/constants/designTokens.ts`: `BG = '#05050A'`, `NEON_BLUE = '#00e5ff'` (globe, coastlines, active text), `NEON_ORANGE = '#ff6a00'` (aux wireframe, Tissot), `NEON_YELLOW = '#ffe600'` (rays + distortion value), `NEON_WHITE = '#ffffff'` (intersection rings), `GRATICULE = '#334155'` (2D structural grid), `NEON_BLUE_LINE` / `NEON_ORANGE_SOFT` alpha variants, `NEON_DIVIDER` / `NEON_DIVIDER_GLOW`. Import these — do not hard-code hex in components. Glass panels: `bg-white/5 backdrop-blur-md border-white/10`; body text `text-gray-300`; active `text-neon-blue`. The three top-level regions — `ControlPanel`, `GlobeScene` (left column) and `Map2D` (right) — have **no** glass panel background; they are separated only by thin `border-white/10`/neon divider lines.
 
 ## CI
-`.github/workflows/ci.yml` runs `npm ci` → `lint` → `build` → `test` on push/PR (GitHub-hosted Linux, no DrvFS quirks). Tests run with `npm run test` (Vitest, jsdom).
+`.github/workflows/ci.yml` runs `npm ci` → `lint` → `build` → `test` on push/PR (GitHub-hosted Ubuntu, Node 20).
 
 ## Workflow rules (standing, set by user)
 Apply these after **any** code change in this repo:
 1. **Keep tests in sync with code.** After editing any source, add or update tests so every changed behaviour is covered (aim for all realistic scenarios). Per spec §9.3, WebGL/`<Canvas>` and SVG `d` attributes stay intentionally untested.
 2. **Run the whole suite.** After any code change, run `npm run test` (and ideally `npm run lint` + `npm run build`) and do not leave failing tests.
-3. **Keep docs in sync.** If a code change alters functionality, update the affected docs to match, when necessary: `docs/BRD.md`, `docs/specification.md`, `AGENTS.md`, and `README.md`.
+3. **Keep docs in sync.** If a code change alters functionality, update the affected docs to match: `docs/BRD.md`, `docs/specification.md`, `AGENTS.md`, and `README.md`.
 4. **Commit after every change.** After changing any file, stage and commit all modifications to Git (with a concise, repo-style message). Do not leave edits uncommitted between turns.

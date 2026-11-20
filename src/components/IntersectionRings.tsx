@@ -4,25 +4,28 @@ import { NEON_WHITE } from '../constants/designTokens';
 import { computeAuxSphereIntersections } from '../utils/auxSurfaceGeometry';
 import type { ProjectionParams } from '../store/useAppStore';
 
-// Hollow white neon rings marking where the auxiliary surface meets the globe.
-// The rings are the actual intersection circles (computed analytically), so the
-// surface can touch the globe in one place, two places, or not at all — in the
-// last case nothing is drawn.
-export default function IntersectionDisks({ params }: { params: ProjectionParams }) {
+// Hollow white neon rings marking where the auxiliary surface actually meets
+// the globe: 0, 1 or 2 circles for a cylinder/cone, or a small marker at the
+// azimuthal tangency point. Nothing is drawn when the surface misses the globe.
+export default function IntersectionRings({
+  params,
+}: {
+  params: ProjectionParams;
+}) {
   const { family, lambda0, phiOrigin, scaleFactor } = params;
-  const circles = useMemo(
+  const rings = useMemo(
     () => computeAuxSphereIntersections(family, lambda0, phiOrigin, scaleFactor),
     [family, lambda0, phiOrigin, scaleFactor],
   );
 
-  if (circles.length === 0) return null;
+  if (rings.length === 0) return null;
 
   return (
     <group renderOrder={9}>
-      {circles.map((pts, i) => (
+      {rings.map((points, index) => (
         <Line
-          key={i}
-          points={pts}
+          key={index}
+          points={points}
           color={NEON_WHITE}
           lineWidth={1.5}
           transparent
