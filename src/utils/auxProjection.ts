@@ -62,7 +62,7 @@ export type AuxSurfaceParams =
       height: number;
       baseRadius: number;
       tangentY: number;
-      /** Longitude of the map's seam/central meridian, radians. */
+      /** Longitude of the central meridian; the seam is opposite it. */
       meridianOffset: number;
     }
   | {
