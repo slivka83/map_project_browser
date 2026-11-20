@@ -80,8 +80,11 @@ export function measureLocalAreaScale(
   if (projectedArea <= 0) return null;
 
   const dRad = degToRad(d);
-  // Spherical area element over the cell: cos φ · Δλ · Δφ.
-  const trueArea = Math.cos(degToRad(lat)) * (2 * dRad) * (2 * dRad);
+  // Exact spherical area of the lon/lat cell: Δλ · (sin φ₂ − sin φ₁). Using
+  // the finite-difference approximation cos φ · Δλ · Δφ would add an O(d²)
+  // bias at high latitudes.
+  const trueArea =
+    2 * dRad * (Math.sin(degToRad(lat + d)) - Math.sin(degToRad(lat - d)));
   if (!Number.isFinite(trueArea) || trueArea <= 0) return null;
 
   return projectedArea / trueArea;

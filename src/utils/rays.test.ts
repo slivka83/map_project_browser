@@ -238,18 +238,25 @@ describe('computeCentralMeridianRays', () => {
   it('keeps every endpoint finite for all family × distortion combinations', () => {
     const families = ['cylindrical', 'conic', 'azimuthal'] as const;
     const distortions = ['conformal', 'equalArea', 'equidistant'] as const;
+    const parallels = [0, 5, 10, 45, 85, 90, -5, -10, -45, -85, -90];
     for (const family of families) {
       for (const distortion of distortions) {
-        const phiOrigin = family === 'conic' ? 45 : family === 'azimuthal' ? 30 : 30;
-        const rays = computeCentralMeridianRays({
-          ...base,
-          family,
-          distortion,
-          phiOrigin,
-        });
-        for (const [start, end] of rays) {
-          for (const point of [start, end]) {
-            for (const value of point) expect(Number.isFinite(value)).toBe(true);
+        for (const phiOrigin of parallels) {
+          const rays = computeCentralMeridianRays({
+            ...base,
+            family,
+            distortion,
+            phiOrigin,
+          });
+          for (const [start, end] of rays) {
+            for (const point of [start, end]) {
+              for (const value of point) {
+                expect(
+                  Number.isFinite(value),
+                  `${family}/${distortion}/${phiOrigin}`,
+                ).toBe(true);
+              }
+            }
           }
         }
       }

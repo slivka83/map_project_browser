@@ -67,6 +67,22 @@ describe('computeAreaDistortion', () => {
     }
   });
 
+  it('uses the exact spherical cell area, not a cos φ approximation', () => {
+    // Equirectangular has unit local scale in both directions, so its area
+    // scale is 1 / cos φ. At 60° the exact value is 2·MAP_SCALE².
+    const scale = measureLocalAreaScale(
+      getD3Projection(makeParams({ distortion: 'equidistant' })),
+      0,
+      60,
+      0.1,
+    );
+    expect(scale).not.toBeNull();
+    expect(scale as number).toBeCloseTo(
+      (MAP_SCALE * MAP_SCALE) / Math.cos((60 * Math.PI) / 180),
+      0,
+    );
+  });
+
   it('rejects degenerate sampling sizes', () => {
     const projection = getD3Projection(makeParams());
     expect(measureLocalAreaScale(projection, 0, 0, 0)).toBeNull();
@@ -109,6 +125,35 @@ describe('computeAreaDistortion', () => {
         }),
       ),
     ).toBeLessThan(0.01);
+
+    // Cylinder limit of the conic family, southern cones and a polar plane.
+    for (const params of [
+      makeParams({
+        family: 'conic',
+        distortion: 'equalArea',
+        phiOrigin: 0,
+      }),
+      makeParams({
+        family: 'conic',
+        distortion: 'equalArea',
+        phiOrigin: -85,
+      }),
+      makeParams({
+        family: 'azimuthal',
+        distortion: 'equalArea',
+        phiOrigin: 90,
+      }),
+      makeParams({
+        family: 'azimuthal',
+        distortion: 'equalArea',
+        phiOrigin: -90,
+      }),
+    ]) {
+      expect(
+        computeAreaDistortion(params),
+        `${params.family}/${params.phiOrigin}`,
+      ).toBeLessThan(0.01);
+    }
   });
 
   it('is large and positive for Mercator', () => {

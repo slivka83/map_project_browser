@@ -132,6 +132,79 @@ describe('collectGeoLines', () => {
     ]);
   });
 
+  it('unwraps longitudes so antimeridian edges stay short', () => {
+    const collection: FeatureCollection<Geometry | null> = {
+      type: 'FeatureCollection',
+      features: [
+        feature({
+          type: 'LineString',
+          coordinates: [
+            [179, 10],
+            [-179, 12],
+            [-170, 14],
+          ],
+        }),
+        feature({
+          type: 'LineString',
+          coordinates: [
+            [180, 0],
+            [-180, 0],
+          ],
+        }),
+      ],
+    };
+
+    expect(collectGeoLines(collection)).toEqual([
+      [
+        [179, 10],
+        [181, 12],
+        [190, 14],
+      ],
+      // A full 360° jump is the same meridian, not a chord through the globe.
+      [
+        [180, 0],
+        [180, 0],
+      ],
+    ]);
+  });
+
+  it('unwraps without mutating the source coordinates', () => {
+    const coordinates: number[][] = [
+      [179, 0],
+      [-179, 0],
+    ];
+    const collection: FeatureCollection<Geometry | null> = {
+      type: 'FeatureCollection',
+      features: [feature({ type: 'LineString', coordinates })],
+    };
+
+    const lines = collectGeoLines(collection);
+    expect(lines[0][1][0]).toBe(181);
+    expect(coordinates[1][0]).toBe(-179);
+  });
+
+  it('preserves extra position dimensions while unwrapping', () => {
+    const collection: FeatureCollection<Geometry | null> = {
+      type: 'FeatureCollection',
+      features: [
+        feature({
+          type: 'LineString',
+          coordinates: [
+            [179, 0, 123],
+            [-179, 0, 456],
+          ],
+        }),
+      ],
+    };
+
+    expect(collectGeoLines(collection)).toEqual([
+      [
+        [179, 0, 123],
+        [181, 0, 456],
+      ],
+    ]);
+  });
+
   it('drops empty, single-point and non-finite lines', () => {
     const collection: FeatureCollection<Geometry | null> = {
       type: 'FeatureCollection',

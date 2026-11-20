@@ -140,6 +140,7 @@ describe('Map2D', () => {
     const { container } = render(<Map2D />);
     expect(container.querySelector('svg[data-map="true"]')).toBeNull();
     expect(screen.getByTestId('map-status').textContent).toContain('Загрузка карты');
+    expect(screen.queryByTestId('area-distortion-label')).toBeNull();
   });
 
   it('shows an error state with a retry action', () => {

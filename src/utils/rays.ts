@@ -19,7 +19,11 @@ import {
 } from '../domain/projection';
 import { computeAuxSurfaceParams } from './auxSurface';
 import { getD3Projection } from './projection';
-import { lonLatToVec3, type Vec3 } from './sphereGeometry';
+import {
+  coneRadiusAtHeight,
+  lonLatToVec3,
+  type Vec3,
+} from './sphereGeometry';
 
 export interface RayParams extends ProjectionParams {
   radius?: number;
@@ -135,9 +139,11 @@ export function computeCentralMeridianRays(params: RayParams): [Vec3, Vec3][] {
         yMin,
         yMax,
       );
-      const r =
-        Math.abs(surface.apexY - y) *
-        Math.tan(surface.standardParallelRad);
+      const r = coneRadiusAtHeight(
+        surface.apexY,
+        y,
+        surface.standardParallelRad,
+      );
       end = [r * Math.sin(lonRad), y, r * Math.cos(lonRad)];
     }
 

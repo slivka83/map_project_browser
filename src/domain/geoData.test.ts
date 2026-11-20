@@ -8,7 +8,7 @@ import {
   selectGlobeLand,
   selectMapLayers,
 } from './geoData';
-import type { FeatureCollection } from 'geojson';
+import type { Feature, FeatureCollection } from 'geojson';
 
 const topology = {
   type: 'Topology',
@@ -130,27 +130,66 @@ describe('geoData', () => {
         ],
       }),
     ).toBe(false);
+
+    const collectionWith = (geometry: Feature['geometry']): FeatureCollection => ({
+      type: 'FeatureCollection',
+      features: [{ type: 'Feature', properties: {}, geometry }],
+    });
+
+    expect(
+      hasDrawableFeatures(
+        collectionWith({ type: 'Polygon', coordinates: [[[0, 0]]] }),
+      ),
+    ).toBe(false);
+    expect(
+      hasDrawableFeatures(
+        collectionWith({ type: 'GeometryCollection', geometries: [] }),
+      ),
+    ).toBe(false);
+    expect(
+      hasDrawableFeatures(
+        collectionWith({ type: 'Point', coordinates: [0, 0] }),
+      ),
+    ).toBe(false);
+    expect(
+      hasDrawableFeatures(
+        collectionWith({
+          type: 'LineString',
+          coordinates: [
+            [0, 0],
+            [1, 1],
+          ],
+        }),
+      ),
+    ).toBe(true);
   });
 
   it('selects the globe land with a lightweight-first fallback', () => {
-    const lightweightLand = fc();
-    const detailedLand = fc();
+    const lightweightLand = landFc();
+    const detailedLand = landFc();
+    const empty = fc();
 
     expect(hasGeoLand(null)).toBe(false);
     expect(
       hasGeoLand({
-        detailed: { land: fc(), countries: null },
+        detailed: { land: empty, countries: null },
         lightweight: null,
       }),
     ).toBe(false);
     expect(
       hasGeoLand({
-        detailed: { land: landFc(), countries: null },
+        detailed: { land: detailedLand, countries: null },
         lightweight: null,
       }),
     ).toBe(true);
 
     expect(selectGlobeLand(null)).toBeNull();
+    expect(
+      selectGlobeLand({
+        detailed: { land: empty, countries: null },
+        lightweight: { land: empty, countries: null },
+      }),
+    ).toBeNull();
     expect(
       selectGlobeLand({
         detailed: { land: detailedLand, countries: null },
@@ -163,13 +202,20 @@ describe('geoData', () => {
         lightweight: { land: lightweightLand, countries: null },
       }),
     ).toBe(lightweightLand);
+    // An empty lightweight layer must not hide a drawable detailed one.
+    expect(
+      selectGlobeLand({
+        detailed: { land: detailedLand, countries: null },
+        lightweight: { land: empty, countries: null },
+      }),
+    ).toBe(detailedLand);
   });
 
   it('falls back in both directions for map layers', () => {
-    const detailedLand = fc();
-    const detailedBorders = fc();
-    const lightweightLand = fc();
-    const lightweightBorders = fc();
+    const detailedLand = landFc();
+    const detailedBorders = landFc();
+    const lightweightLand = landFc();
+    const lightweightBorders = landFc();
     const data = {
       detailed: { land: detailedLand, countries: detailedBorders },
       lightweight: { land: lightweightLand, countries: lightweightBorders },
@@ -209,8 +255,8 @@ describe('geoData', () => {
   });
 
   it('falls back for land and borders independently', () => {
-    const detailedLand = fc();
-    const lightweightBorders = fc();
+    const detailedLand = landFc();
+    const lightweightBorders = landFc();
     const data = {
       detailed: { land: detailedLand, countries: null },
       lightweight: { land: null, countries: lightweightBorders },
@@ -223,6 +269,31 @@ describe('geoData', () => {
     expect(selectMapLayers(data, false)).toEqual({
       land: detailedLand,
       borders: lightweightBorders,
+    });
+  });
+
+  it('treats empty primary layers as missing and uses the fallback', () => {
+    const empty = fc();
+    const detailedBorders = landFc();
+    const lightweightLand = landFc();
+    const data = {
+      detailed: {
+        land: empty,
+        countries: detailedBorders,
+      },
+      lightweight: {
+        land: lightweightLand,
+        countries: empty,
+      },
+    };
+
+    expect(selectMapLayers(data, true)).toEqual({
+      land: lightweightLand,
+      borders: detailedBorders,
+    });
+    expect(selectMapLayers(data, false)).toEqual({
+      land: lightweightLand,
+      borders: detailedBorders,
     });
   });
 });

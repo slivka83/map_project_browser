@@ -167,17 +167,19 @@ describe('getD3Projection', () => {
   });
 
   it('falls back to the exact cylinder limit for conic |φ₀| < 10°', () => {
-    const conic = getD3Projection(
-      makeParams({ family: 'conic', distortion: 'conformal', phiOrigin: 0 }),
-    );
-    const cylinder = getD3Projection(
-      makeParams({
-        family: 'cylindrical',
-        distortion: 'conformal',
-        phiOrigin: 0,
-      }),
-    );
-    expect(conic([30, 20])).toEqual(cylinder([30, 20]));
+    for (const distortion of DISTORTIONS) {
+      for (const phiOrigin of [0, 5, -5, 9.5, -9.5]) {
+        const conic = getD3Projection(
+          makeParams({ family: 'conic', distortion, phiOrigin }),
+        );
+        const cylinder = getD3Projection(
+          makeParams({ family: 'cylindrical', distortion, phiOrigin }),
+        );
+        expect(conic([30, 20]), `${distortion}/${phiOrigin}`).toEqual(
+          cylinder([30, 20]),
+        );
+      }
+    }
   });
 
   it('rotates both longitude and latitude for azimuthal projections', () => {

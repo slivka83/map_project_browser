@@ -60,6 +60,27 @@ describe('EPSG_PRESETS', () => {
     }
   });
 
+  it('uses the equivalent tangent parallel for two-parallel conics', () => {
+    // φ₀ = asin(n), where n is the cone constant of the original secant cone.
+    // Rounding to the 0.5° slider step must stay within a quarter degree.
+    const expected: Record<string, number> = {
+      'EPSG:3034': 50.831243324390606,
+      'EPSG:2154': 46.519186474948405,
+      'EPSG:5070': 37.07335449035207,
+      'EPSG:3577': -26.64114787099082,
+      'EPSG:3338': 59.62449347470684,
+    };
+
+    for (const [code, tangentParallel] of Object.entries(expected)) {
+      const entry = EPSG_PRESETS.find((item) => item.code === code);
+      expect(entry, code).toBeTruthy();
+      expect(
+        Math.abs((entry?.params.phiOrigin ?? Number.NaN) - tangentParallel),
+        code,
+      ).toBeLessThanOrEqual(0.25);
+    }
+  });
+
   it('flags two-parallel and polar-standard-parallel approximations', () => {
     const approximate = EPSG_PRESETS.filter((entry) => entry.approx);
     expect(approximate.length).toBeGreaterThan(0);

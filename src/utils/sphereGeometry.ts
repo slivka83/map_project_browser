@@ -4,18 +4,20 @@
 
 import {
   AUX_LENGTH,
-  CONE_MAX_PARALLEL,
   CONE_MAX_RADIUS_FACTOR,
-  CONE_MIN_PARALLEL,
   CONE_SHIFT_PER_SCALE,
   CONE_Y_BASE,
-  CYLINDER_MAX_PARALLEL,
   RADIUS,
   RING_SEGMENTS,
   clamp,
   degToRad,
   radToDeg,
 } from '../constants/geometry';
+import {
+  conicStandardParallel,
+  cylindricalStandardParallel,
+  isConicCylinderLimit,
+} from '../domain/parallels';
 import { normalizeNumericParam } from '../domain/projection';
 
 export type Vec3 = [number, number, number];
@@ -117,10 +119,7 @@ export function computeCylinder(
   scaleFactor: number,
   radius = RADIUS,
 ): CylinderParams {
-  const standardParallelDeg = Math.min(
-    Math.abs(normalizeNumericParam('phiOrigin', phiOrigin)),
-    CYLINDER_MAX_PARALLEL,
-  );
+  const standardParallelDeg = cylindricalStandardParallel(phiOrigin);
   const immersion = normalizeNumericParam('scaleFactor', scaleFactor);
   const sphereRadius =
     Number.isFinite(radius) && radius > 0 ? radius : RADIUS;
@@ -163,15 +162,13 @@ export function computeCone(
   scaleFactor: number,
   radius = RADIUS,
 ): ConeParams | null {
-  const safePhi = normalizeNumericParam('phiOrigin', phiOrigin);
-  const absPhi = Math.abs(safePhi);
-  if (absPhi < CONE_MIN_PARALLEL) return null;
+  if (isConicCylinderLimit(phiOrigin)) return null;
 
   const sphereRadius =
     Number.isFinite(radius) && radius > 0 ? radius : RADIUS;
   const immersion = normalizeNumericParam('scaleFactor', scaleFactor);
-  const sign: 1 | -1 = safePhi < 0 ? -1 : 1;
-  const standardParallelDeg = sign * Math.min(absPhi, CONE_MAX_PARALLEL);
+  const standardParallelDeg = conicStandardParallel(phiOrigin);
+  const sign: 1 | -1 = standardParallelDeg < 0 ? -1 : 1;
   const standardParallelRad = degToRad(Math.abs(standardParallelDeg));
   const tan = Math.tan(standardParallelRad);
 
@@ -199,14 +196,18 @@ export function computeCone(
   };
 }
 
-// Cone radius at a signed axial height.
-export function coneRadiusAt(cone: ConeParams, y: number): number {
-  return Math.abs(cone.apexY - y) * Math.tan(cone.standardParallelRad);
+// Cone radius at a signed axial height. The generator slope is tan φ₀.
+export function coneRadiusAtHeight(
+  apexY: number,
+  y: number,
+  standardParallelRad: number,
+): number {
+  return Math.abs(apexY - y) * Math.tan(standardParallelRad);
 }
 
-// True when a conic projection is represented by its cylinder limit.
-export const isConicCylinderLimit = (phiOrigin: number): boolean =>
-  Math.abs(normalizeNumericParam('phiOrigin', phiOrigin)) < CONE_MIN_PARALLEL;
+export function coneRadiusAt(cone: ConeParams, y: number): number {
+  return coneRadiusAtHeight(cone.apexY, y, cone.standardParallelRad);
+}
 
 export interface ConeSphereIntersection {
   /** Signed axial height of the intersection circle. */

@@ -1,17 +1,8 @@
+// Minimal ResizeObserver stub. useElementSize reads clientWidth/clientHeight
+// synchronously (jsdom reports 0), so Map2D uses its documented fallback size
+// in unit tests. No callback/timer is needed and none should leak between tests.
 class ResizeObserverMock {
-  private cb: ResizeObserverCallback;
-  constructor(cb: ResizeObserverCallback) {
-    this.cb = cb;
-  }
-  observe() {
-    // Fire asynchronously so React can flush the resulting state update.
-    setTimeout(() => {
-      this.cb(
-        [{ contentRect: { width: 800, height: 600 } } as unknown as ResizeObserverEntry],
-        this as unknown as ResizeObserver,
-      );
-    }, 0);
-  }
+  observe() {}
   unobserve() {}
   disconnect() {}
 }

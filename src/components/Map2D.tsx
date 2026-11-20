@@ -143,14 +143,16 @@ export default function Map2D() {
     };
   }, [mapParams, width, height]);
 
+  // The metric is only meaningful once a map is actually rendered; while the
+  // data is loading it is both invisible and needless work.
   const areaDistortion = useMemo(
-    () => computeAreaDistortion(mapParams),
-    [mapParams],
+    () => (mapAvailable ? computeAreaDistortion(mapParams) : null),
+    [mapAvailable, mapParams],
   );
 
   const tissotCircles = useMemo(
-    () => (showTissot ? computeTissotCircles() : []),
-    [showTissot],
+    () => (mapAvailable && showTissot ? computeTissotCircles() : []),
+    [mapAvailable, showTissot],
   );
 
   const landPaths = useMemo(() => {
@@ -245,17 +247,19 @@ export default function Map2D() {
         </OverlayButton>
       </div>
 
-      <div
-        data-testid="area-distortion-label"
-        className="absolute bottom-2 right-2 z-10 rounded border border-white/10 bg-white/5 px-2 py-1 text-[11px] text-gray-300 backdrop-blur-md"
-        title="Среднее абсолютное искажение площади в видимой области относительно номинального масштаба проекции"
-      >
-        Искажение площади:{' '}
-        <span style={{ color: NEON_YELLOW }}>
-          {formatDistortion(areaDistortion)}
-        </span>
-        %
-      </div>
+      {areaDistortion !== null && (
+        <div
+          data-testid="area-distortion-label"
+          className="absolute bottom-2 right-2 z-10 rounded border border-white/10 bg-white/5 px-2 py-1 text-[11px] text-gray-300 backdrop-blur-md"
+          title="Среднее абсолютное искажение площади в видимой области относительно номинального масштаба проекции"
+        >
+          Искажение площади:{' '}
+          <span style={{ color: NEON_YELLOW }}>
+            {formatDistortion(areaDistortion)}
+          </span>
+          %
+        </div>
+      )}
     </div>
   );
 }

@@ -6,11 +6,12 @@ import {
   computeCylinder,
   computeTangentBasis,
   coneRadiusAt,
+  coneRadiusAtHeight,
   coneSphereIntersections,
-  isConicCylinderLimit,
   lonLatToVec3,
   type Vec3,
 } from './sphereGeometry';
+import { isConicCylinderLimit } from '../domain/parallels';
 
 const closeTo = (a: number, b: number, eps = 1e-6) =>
   expect(Math.abs(a - b)).toBeLessThan(eps);
@@ -239,6 +240,11 @@ describe('coneRadiusAt / coneSphereIntersections', () => {
     closeTo(coneRadiusAt(cone, cone.tangentY), RADIUS * Math.cos(degToRad(45)), 1e-6);
     closeTo(coneRadiusAt(cone, cone.baseY), cone.baseRadius, 1e-9);
     expect(coneRadiusAt(cone, 0)).toBeGreaterThan(RADIUS);
+    closeTo(
+      coneRadiusAtHeight(cone.apexY, cone.tangentY, cone.standardParallelRad),
+      coneRadiusAt(cone, cone.tangentY),
+      1e-12,
+    );
   });
 
   it('every intersection point lies on the sphere and on the cone', () => {
@@ -313,6 +319,36 @@ describe('coneRadiusAt / coneSphereIntersections', () => {
       const fromApex = (cone.apexY - intersection.y) * cone.sign;
       expect(fromApex).toBeGreaterThanOrEqual(-1e-9);
       expect(fromApex).toBeLessThanOrEqual(cone.height + 1e-9);
+    }
+  });
+
+  it('keeps every intersection on the sphere and inside the truncated cone', () => {
+    for (let parallel = -85; parallel <= 85; parallel += 5) {
+      if (isConicCylinderLimit(parallel)) continue;
+      for (const scaleFactor of [0.9, 0.95, 1, 1.05, 1.1]) {
+        const cone = computeCone(parallel, scaleFactor);
+        if (!cone) continue;
+        const intersections = coneSphereIntersections(cone);
+        expect(intersections.length).toBeLessThanOrEqual(2);
+        if (scaleFactor === 1 && !isConicCylinderLimit(parallel)) {
+          expect(intersections, `parallel ${parallel}`).toHaveLength(1);
+        }
+        for (const intersection of intersections) {
+          closeTo(
+            Math.hypot(intersection.radius, intersection.y),
+            RADIUS,
+            1e-6,
+          );
+          closeTo(
+            intersection.radius,
+            coneRadiusAt(cone, intersection.y),
+            1e-9,
+          );
+          const fromApex = (cone.apexY - intersection.y) * cone.sign;
+          expect(fromApex).toBeGreaterThanOrEqual(-1e-7);
+          expect(fromApex).toBeLessThanOrEqual(cone.height + 1e-7);
+        }
+      }
     }
   });
 });

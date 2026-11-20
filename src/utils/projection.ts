@@ -4,17 +4,19 @@
 import * as d3Geo from 'd3-geo';
 import type { GeoConicProjection, GeoProjection } from 'd3-geo';
 import type { Polygon } from 'geojson';
-import { geoCylindricalEqualArea } from 'd3-geo-projection';
 import {
   normalizeProjectionParams,
   type ProjectionParams,
 } from '../domain/projection';
 import {
+  conicStandardParallel,
+  cylindricalStandardParallel,
+  isConicCylinderLimit,
+} from '../domain/parallels';
+import {
   AZIMUTHAL_FIT_CAP_DEG,
   CLIP_LAT,
-  CONE_MAX_PARALLEL,
   CONIC_FIT_SPAN_DEG,
-  CYLINDER_MAX_PARALLEL,
   FIT_MARGIN,
   MAP_SCALE,
   VIEW_CENTER_X,
@@ -23,7 +25,6 @@ import {
   degToRad,
   radToDeg,
 } from '../constants/geometry';
-import { isConicCylinderLimit } from './sphereGeometry';
 
 // d3's raw stereographic formula is half-scale at the tangent point
 // (x ≈ λ/2 for small λ). All other models used here have unit local scale at
@@ -32,48 +33,45 @@ import { isConicCylinderLimit } from './sphereGeometry';
 // metric both rely on that convention.
 const STEREOGRAPHIC_SCALE_FACTOR = 2;
 
-// φ₀ is the standard parallel of a normal cylindrical projection. The sign is
-// irrelevant because a normal cylinder is symmetric about the equator.
-function cylindricalParallelDeg(phiOrigin: number): number {
-  return Math.min(Math.abs(phiOrigin), CYLINDER_MAX_PARALLEL);
-}
-
-// A normal conic projection keeps the sign of φ₀: negative values produce a
-// southern cone. Near the pole the parallel is clamped to keep the map finite.
-function conicParallelDeg(phiOrigin: number): number {
-  const sign = phiOrigin < 0 ? -1 : 1;
-  return sign * Math.min(Math.abs(phiOrigin), CONE_MAX_PARALLEL);
-}
-
-// Equirectangular raw projection with a secant cylinder: the horizontal scale
-// is cos(φ₀) at the standard parallel, the vertical scale stays 1. At φ₀ = 0
-// this is exactly d3.geoEquirectangular().
-function makeEquirectangular(parallelDeg: number): GeoProjection {
-  const cosParallel = Math.cos(degToRad(parallelDeg));
-  return d3Geo.geoProjection((lambda: number, phi: number): [number, number] => [
-    lambda * cosParallel,
-    phi,
-  ]);
-}
-
 // Cylindrical family, and the secant-cylinder approximation used by the conic
-// family near the cylinder limit.
+// family near the cylinder limit. Every model below has true scale at |φ₀|:
+// the horizontal scale is cos(φ₀) and the vertical scale is 1 / cos(φ₀) or 1.
 function makeCylindricalProjection(
   distortion: ProjectionParams['distortion'],
   phiOrigin: number,
 ): GeoProjection {
-  const parallel = cylindricalParallelDeg(phiOrigin);
+  const parallel = cylindricalStandardParallel(phiOrigin);
+  const cosParallel = Math.cos(degToRad(parallel));
 
   if (distortion === 'conformal') {
     // A secant Mercator is a tangent Mercator scaled uniformly by cos(φ₀);
     // its shape is unchanged, but the pixel scale stays consistent with the
     // secant cylinder used by the 3D scene.
-    return d3Geo.geoMercator().scale(MAP_SCALE * Math.cos(degToRad(parallel)));
+    return d3Geo.geoMercator().scale(MAP_SCALE * cosParallel);
   }
+
   if (distortion === 'equalArea') {
-    return geoCylindricalEqualArea().parallel(parallel).scale(MAP_SCALE);
+    // Lambert cylindrical equal-area: x = λ·cos φ₀, y = sin φ / cos φ₀.
+    return d3Geo
+      .geoProjection(
+        (lambda: number, phi: number): [number, number] => [
+          lambda * cosParallel,
+          Math.sin(phi) / cosParallel,
+        ],
+      )
+      .scale(MAP_SCALE);
   }
-  return makeEquirectangular(parallel).scale(MAP_SCALE);
+
+  // Equirectangular (plate carrée) with a secant cylinder: x = λ·cos φ₀,
+  // y = φ. At φ₀ = 0 this is exactly d3.geoEquirectangular().
+  return d3Geo
+    .geoProjection(
+      (lambda: number, phi: number): [number, number] => [
+        lambda * cosParallel,
+        phi,
+      ],
+    )
+    .scale(MAP_SCALE);
 }
 
 /**
@@ -112,7 +110,7 @@ export function getD3Projection(state: ProjectionParams): GeoProjection {
     else if (distortion === 'equalArea') projection = d3Geo.geoConicEqualArea();
     else projection = d3Geo.geoConicEquidistant();
 
-    const parallel = conicParallelDeg(phiOrigin);
+    const parallel = conicStandardParallel(phiOrigin);
     projection = (projection as GeoConicProjection).parallels([
       parallel,
       parallel,
@@ -146,7 +144,7 @@ const INSIDE_EPSILON = 1e-9;
 export function fitLatitudeBand(params: ProjectionParams): LatitudeBand {
   const { family, phiOrigin } = normalizeProjectionParams(params);
   if (family === 'conic' && !isConicCylinderLimit(phiOrigin)) {
-    const parallel = conicParallelDeg(phiOrigin);
+    const parallel = conicStandardParallel(phiOrigin);
     return {
       minLat: Math.max(-CLIP_LAT, parallel - CONIC_FIT_SPAN_DEG),
       maxLat: Math.min(CLIP_LAT, parallel + CONIC_FIT_SPAN_DEG),

@@ -14,6 +14,27 @@ const emptyCollection: FeatureCollection = {
   features: [],
 };
 
+const landCollection = (): FeatureCollection => ({
+  type: 'FeatureCollection',
+  features: [
+    {
+      type: 'Feature',
+      properties: {},
+      geometry: {
+        type: 'Polygon',
+        coordinates: [
+          [
+            [0, 0],
+            [1, 0],
+            [1, 1],
+            [0, 0],
+          ],
+        ],
+      },
+    },
+  ],
+});
+
 describe('store selectors', () => {
   beforeEach(() => {
     useAppStore.setState({
@@ -63,14 +84,8 @@ describe('store selectors', () => {
     const { result } = renderHook(() => useGlobeLand());
     expect(result.current).toBeNull();
 
-    const detailedLand = {
-      type: 'FeatureCollection',
-      features: [],
-    } satisfies FeatureCollection;
-    const lightweightLand = {
-      type: 'FeatureCollection',
-      features: [],
-    } satisfies FeatureCollection;
+    const detailedLand = landCollection();
+    const lightweightLand = landCollection();
 
     act(() =>
       useAppStore.setState({

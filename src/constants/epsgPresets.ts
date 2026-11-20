@@ -58,9 +58,13 @@ export const EPSG_PRESETS: EpsgEntry[] = [
   preset('EPSG:3413', 'WGS 84 / NSIDC Sea Ice Polar Stereographic North', 'Polar Stereographic', 'azimuthal', 'conformal', -45, 90, true),
   preset('EPSG:3035', 'ETRS89-extended / LAEA Europe', 'Lambert Azimuthal Equal Area', 'azimuthal', 'equalArea', 10, 52),
   preset('EPSG:3574', 'North Pole LAEA Atlantic', 'Lambert Azimuthal Equal Area', 'azimuthal', 'equalArea', -40, 90),
-  preset('EPSG:3034', 'ETRS89 / LCC Europe', 'Lambert Conformal Conic', 'conic', 'conformal', 10, 52, true),
+  // Two-parallel conics are represented by the tangent cone with the same cone
+  // constant n, i.e. φ₀ = asin(n). That keeps the projected shape (up to the
+  // uniform scale the map removes when fitting), unlike reusing the CRS
+  // latitude of origin. Values are rounded to the 0.5° slider step.
+  preset('EPSG:3034', 'ETRS89 / LCC Europe', 'Lambert Conformal Conic', 'conic', 'conformal', 10, 51, true),
   preset('EPSG:2154', 'RGF93 v1 / Lambert-93', 'Lambert Conformal Conic', 'conic', 'conformal', 3, 46.5, true),
-  preset('EPSG:5070', 'NAD83 / Conus Albers', 'Albers Equal Area', 'conic', 'equalArea', -96, 37.5, true),
-  preset('EPSG:3577', 'GDA94 / Australian Albers', 'Albers Equal Area', 'conic', 'equalArea', 132, -27, true),
-  preset('EPSG:3338', 'NAD83 / Alaska Albers', 'Albers Equal Area', 'conic', 'equalArea', -154, 60, true),
+  preset('EPSG:5070', 'NAD83 / Conus Albers', 'Albers Equal Area', 'conic', 'equalArea', -96, 37, true),
+  preset('EPSG:3577', 'GDA94 / Australian Albers', 'Albers Equal Area', 'conic', 'equalArea', 132, -26.5, true),
+  preset('EPSG:3338', 'NAD83 / Alaska Albers', 'Albers Equal Area', 'conic', 'equalArea', -154, 59.5, true),
 ];
