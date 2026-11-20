@@ -7,6 +7,7 @@ import {
   CONE_MAX_RADIUS_FACTOR,
   CONE_SHIFT_PER_SCALE,
   CONE_Y_BASE,
+  GLOBE_ARC_STEP_DEG,
   RADIUS,
   RING_SEGMENTS,
   clamp,
@@ -36,6 +37,62 @@ export function lonLatToVec3(lon: number, lat: number, radius = RADIUS): Vec3 {
     radius * Math.sin(latRad),
     radius * cosLat * Math.cos(lonRad),
   ];
+}
+
+function dotVec3(a: Vec3, b: Vec3): number {
+  return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+}
+
+/**
+ * Subdivide a straight 3D segment between two points on a sphere into a
+ * great-circle arc. A long GeoJSON coastline edge (e.g. Antarctica at 1:110m)
+ * is otherwise drawn as a chord through the globe instead of along its
+ * surface, which visibly disagrees with d3's geodesic interpolation on the 2D
+ * map. The radius of each endpoint is preserved (interpolated linearly for a
+ * small inflation difference).
+ */
+export function greatCircleArc(
+  start: Vec3,
+  end: Vec3,
+  maxStepRad = degToRad(GLOBE_ARC_STEP_DEG),
+): Vec3[] {
+  const lengthA = Math.hypot(start[0], start[1], start[2]);
+  const lengthB = Math.hypot(end[0], end[1], end[2]);
+  const step =
+    Number.isFinite(maxStepRad) && maxStepRad > 0
+      ? maxStepRad
+      : degToRad(GLOBE_ARC_STEP_DEG);
+
+  if (!(lengthA > 0) || !(lengthB > 0)) return [start, end];
+
+  const a: Vec3 = [
+    start[0] / lengthA,
+    start[1] / lengthA,
+    start[2] / lengthA,
+  ];
+  const b: Vec3 = [end[0] / lengthB, end[1] / lengthB, end[2] / lengthB];
+  const angle = Math.acos(clamp(dotVec3(a, b), -1, 1));
+  if (!Number.isFinite(angle) || angle <= step || angle >= Math.PI - 1e-9) {
+    return [start, end];
+  }
+
+  const count = Math.ceil(angle / step);
+  const sinAngle = Math.sin(angle);
+  if (!(sinAngle > 0)) return [start, end];
+
+  const points: Vec3[] = [];
+  for (let index = 0; index <= count; index++) {
+    const t = index / count;
+    const wa = Math.sin((1 - t) * angle) / sinAngle;
+    const wb = Math.sin(t * angle) / sinAngle;
+    const radius = lengthA + (lengthB - lengthA) * t;
+    points.push([
+      (a[0] * wa + b[0] * wb) * radius,
+      (a[1] * wa + b[1] * wb) * radius,
+      (a[2] * wa + b[2] * wb) * radius,
+    ]);
+  }
+  return points;
 }
 
 export interface TangentBasis {

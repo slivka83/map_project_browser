@@ -4,7 +4,11 @@ import { Line } from '@react-three/drei';
 import { BG, NEON_BLUE } from '../constants/designTokens';
 import { GLOBE_INFLATE, RADIUS } from '../constants/geometry';
 import { collectGeoLines } from '../utils/geoLines';
-import { lonLatToVec3, type Vec3 } from '../utils/sphereGeometry';
+import {
+  greatCircleArc,
+  lonLatToVec3,
+  type Vec3,
+} from '../utils/sphereGeometry';
 import type { FeatureCollection } from 'geojson';
 
 function GlobeShell() {
@@ -76,7 +80,10 @@ function Coastlines({ geoJson }: { geoJson: FeatureCollection }) {
           line[i][1],
           RADIUS * GLOBE_INFLATE,
         );
-        result.push(previous, next);
+        const arc = greatCircleArc(previous, next);
+        for (let j = 1; j < arc.length; j++) {
+          result.push(arc[j - 1], arc[j]);
+        }
         previous = next;
       }
     }

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { RADIUS, degToRad } from '../constants/geometry';
+import { RADIUS, degToRad, radToDeg } from '../constants/geometry';
 import {
   circlePoints,
   computeCone,
@@ -8,6 +8,7 @@ import {
   coneRadiusAt,
   coneRadiusAtHeight,
   coneSphereIntersections,
+  greatCircleArc,
   lonLatToVec3,
   type Vec3,
 } from './sphereGeometry';
@@ -49,6 +50,39 @@ describe('lonLatToVec3', () => {
     for (const [lon, lat] of [[0, 0], [123, -45], [-77, 60], [360, 0]]) {
       closeTo(norm(lonLatToVec3(lon, lat, 2.5)), 2.5, 1e-9);
     }
+  });
+});
+
+describe('greatCircleArc', () => {
+  it('subdivides a long edge along the sphere instead of a chord', () => {
+    const start = lonLatToVec3(170, 80);
+    const end = lonLatToVec3(-170, 80);
+    const arc = greatCircleArc(start, end);
+    expect(arc.length).toBeGreaterThan(2);
+    for (const point of arc) {
+      closeTo(norm(point), RADIUS, 1e-9);
+    }
+
+    const middle = arc[Math.floor(arc.length / 2)];
+    const lon = radToDeg(Math.atan2(middle[0], middle[2]));
+    const lat = radToDeg(Math.asin(middle[1] / RADIUS));
+    expect(Math.abs(Math.abs(lon) - 180)).toBeLessThan(1e-6);
+    // A geodesic between two high-latitude points bulges slightly poleward.
+    expect(lat).toBeGreaterThan(80);
+    expect(lat).toBeLessThan(81);
+  });
+
+  it('keeps a short edge as a single segment', () => {
+    const start = lonLatToVec3(0, 0);
+    const end = lonLatToVec3(1, 0);
+    expect(greatCircleArc(start, end)).toEqual([start, end]);
+  });
+
+  it('does not invent a great circle for antipodal or invalid input', () => {
+    const north = lonLatToVec3(0, 90);
+    const south = lonLatToVec3(0, -90);
+    expect(greatCircleArc(north, south)).toEqual([north, south]);
+    expect(greatCircleArc([0, 0, 0], south)).toEqual([[0, 0, 0], south]);
   });
 });
 

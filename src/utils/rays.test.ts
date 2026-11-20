@@ -89,7 +89,14 @@ describe('computeCentralMeridianRays', () => {
       distortion: 'conformal',
       phiOrigin: 30,
     };
-    const surface = computeAuxSurfaceParams('azimuthal', 0, 30, 1);
+    const surface = computeAuxSurfaceParams(
+      'azimuthal',
+      0,
+      30,
+      1,
+      RADIUS,
+      'conformal',
+    );
     if (surface.kind !== 'plane') throw new Error('expected plane');
     const rays = computeCentralMeridianRays(params);
     const projection = getD3Projection(params);

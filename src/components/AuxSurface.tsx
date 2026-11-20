@@ -1,24 +1,17 @@
 import { useMemo } from 'react';
 import { Line } from '@react-three/drei';
 import { NEON_ORANGE } from '../constants/designTokens';
-import {
-  computeAuxGraticule,
-  computeAuxSurfaceParams,
-} from '../utils/auxSurface';
+import { computeAuxGraticule } from '../utils/auxSurface';
 import type { ProjectionParams } from '../domain/projection';
 
-// Auxiliary (developable) surface, drawn as a fully transparent neon wireframe
-// of its own meridians and parallels. Geometry comes from the single source of
-// truth in utils/auxSurface (already in world coordinates).
+// Auxiliary (developable) surface, drawn as a fully transparent neon wireframe.
+// The wireframe is the projection's own graticule mapped onto the surface, so
+// the 3D figure and the 2D map always show exactly the same meridians and
+// parallels (including the conic sector cut).
 export default function AuxSurface({ params }: { params: ProjectionParams }) {
-  const { family, lambda0, phiOrigin, scaleFactor } = params;
-  const surface = useMemo(
-    () => computeAuxSurfaceParams(family, lambda0, phiOrigin, scaleFactor),
-    [family, lambda0, phiOrigin, scaleFactor],
-  );
   const { meridians, parallels } = useMemo(
-    () => computeAuxGraticule(surface),
-    [surface],
+    () => computeAuxGraticule(params),
+    [params],
   );
 
   return (

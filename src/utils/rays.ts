@@ -58,6 +58,7 @@ export function computeCentralMeridianRays(params: RayParams): [Vec3, Vec3][] {
     phiOrigin,
     scaleFactor,
     worldRadius,
+    distortion,
   );
 
   const project = (lat: number): Point | null => {

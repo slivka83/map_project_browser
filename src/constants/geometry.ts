@@ -38,10 +38,17 @@ export const RAY_COUNT = 20;
 export const RAY_LAT_MAX = 85;
 
 // Auxiliary-surface sizing, expressed relative to RADIUS.
-export const AUX_LENGTH = 2.6; // cylinder height / plane size factor
+// Cylinder height (the tangent plane is sized from the azimuthal fit cap
+// instead, and the cone base is capped by CONE_MAX_RADIUS_FACTOR).
+export const AUX_LENGTH = 2.6;
 
 // Globe render inflation: coastlines drawn slightly above the sphere surface.
 export const GLOBE_INFLATE = 1.002;
+
+// Maximum angular length of a coastline chord on the globe. Long GeoJSON edges
+// are subdivided along the great circle so a straight 3D chord never cuts
+// through the sphere; 2° keeps the sagitta below 0.0002·R.
+export const GLOBE_ARC_STEP_DEG = 2;
 
 // Segment counts for circular geometry.
 export const RING_SEGMENTS = 96;

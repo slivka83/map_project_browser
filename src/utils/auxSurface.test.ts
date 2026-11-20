@@ -1,24 +1,58 @@
 import { describe, it, expect } from 'vitest';
 import {
   AUX_LENGTH,
+  AZIMUTHAL_FIT_CAP_DEG,
   CONE_MAX_PARALLEL,
   CONE_MIN_PARALLEL,
+  MAP_SCALE,
   RADIUS,
   degToRad,
   radToDeg,
 } from '../constants/geometry';
 import {
+  azimuthalPlaneRadiusFactor,
   computeAuxGraticule,
   computeAuxSphereIntersections,
   computeAuxSurfaceParams,
 } from './auxSurface';
+import { getD3Projection } from './projection';
 import { lonLatToVec3, type Vec3 } from './sphereGeometry';
+import type { ProjectionParams } from '../domain/projection';
 
 const closeTo = (a: number, b: number, eps = 1e-6) =>
   expect(Math.abs(a - b)).toBeLessThan(eps);
 
 const dot = (a: Vec3, b: Vec3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 const radiusFromY = (point: Vec3) => Math.hypot(point[0], point[2]);
+
+const makeParams = (
+  over: Partial<ProjectionParams> = {},
+): ProjectionParams => ({
+  family: 'cylindrical',
+  distortion: 'conformal',
+  lambda0: 0,
+  phiOrigin: 0,
+  scaleFactor: 1,
+  ...over,
+});
+
+function azimuth(point: Vec3): number {
+  return Math.atan2(point[0], point[2]);
+}
+
+function unwrappedSpan(angles: number[]): number {
+  // Sum the shortest angular steps instead of subtracting the endpoints: an
+  // arc that crosses the atan2 branch cut has first/last angles that look
+  // adjacent even though the arc goes the long way around.
+  let span = 0;
+  for (let index = 1; index < angles.length; index++) {
+    let step = angles[index] - angles[index - 1];
+    while (step > Math.PI) step -= Math.PI * 2;
+    while (step < -Math.PI) step += Math.PI * 2;
+    span += step;
+  }
+  return Math.abs(span);
+}
 
 describe('computeAuxSurfaceParams', () => {
   it('builds a cylinder with radius R·cos(φ₀)·s', () => {
@@ -65,8 +99,43 @@ describe('computeAuxSurfaceParams', () => {
       closeTo(surface.center[i], point[i], 1e-9);
       closeTo(surface.normal[i], point[i] / RADIUS, 1e-9);
     }
-    closeTo(surface.size, AUX_LENGTH * RADIUS * 1.05, 1e-9);
+    closeTo(
+      surface.size,
+      2 * RADIUS * azimuthalPlaneRadiusFactor('equalArea') * 1.05 * 1.02,
+      1e-9,
+    );
     closeTo(dot(surface.east, surface.north), 0, 1e-9);
+  });
+
+  it('sizes the tangent plane from the 100° cap and the distortion model', () => {
+    const cap = degToRad(AZIMUTHAL_FIT_CAP_DEG);
+    expect(azimuthalPlaneRadiusFactor('conformal')).toBeCloseTo(
+      2 * Math.tan(cap / 2),
+      12,
+    );
+    expect(azimuthalPlaneRadiusFactor('equalArea')).toBeCloseTo(
+      2 * Math.sin(cap / 2),
+      12,
+    );
+    expect(azimuthalPlaneRadiusFactor('equidistant')).toBeCloseTo(cap, 12);
+
+    for (const distortion of ['conformal', 'equalArea', 'equidistant'] as const) {
+      const surface = computeAuxSurfaceParams(
+        'azimuthal',
+        10,
+        20,
+        1,
+        RADIUS,
+        distortion,
+      );
+      expect(surface.kind).toBe('plane');
+      if (surface.kind !== 'plane') continue;
+      closeTo(
+        surface.size,
+        2 * RADIUS * azimuthalPlaneRadiusFactor(distortion) * 1.02,
+        1e-9,
+      );
+    }
   });
 
   it('orients the polar tangent plane along the central meridian', () => {
@@ -123,49 +192,128 @@ describe('computeAuxSurfaceParams', () => {
 });
 
 describe('computeAuxGraticule', () => {
-  it('keeps a cylinder graticule on its radius', () => {
-    const surface = computeAuxSurfaceParams('cylindrical', 30, 0, 1.05);
+  it('projects the cylinder graticule with the same y as the 2D map', () => {
+    const params = makeParams({
+      family: 'cylindrical',
+      distortion: 'equalArea',
+      lambda0: 30,
+      phiOrigin: 45,
+    });
+    const surface = computeAuxSurfaceParams('cylindrical', 30, 45, 1);
     if (surface.kind !== 'cylinder') throw new Error('expected cylinder');
-    const { meridians, parallels } = computeAuxGraticule(surface);
-    expect(meridians).toHaveLength(16);
-    expect(parallels).toHaveLength(8);
-    for (const loop of [...meridians, ...parallels]) {
-      for (const point of loop) {
+    const { meridians, parallels } = computeAuxGraticule(params);
+
+    expect(meridians.length).toBeGreaterThan(8);
+    expect(parallels.length).toBeGreaterThan(5);
+    for (const line of [...meridians, ...parallels]) {
+      for (const point of line) {
         closeTo(radiusFromY(point), surface.radius, 1e-9);
         expect(Math.abs(point[1])).toBeLessThanOrEqual(
           surface.height / 2 + 1e-9,
         );
       }
     }
+
+    const projection = getD3Projection(params);
+    const equator = projection([30, 0]) as [number, number];
+    const at30 = projection([30, 30]) as [number, number];
+    const expectedY = -((at30[1] - equator[1]) * RADIUS) / MAP_SCALE;
+    const parallel = parallels.find(
+      (line) => Math.abs(line[0][1] - expectedY) < 1e-6,
+    );
+    expect(parallel, 'a 30° parallel').toBeTruthy();
+
+    // A cylinder keeps geographic longitude as its physical azimuth.
+    const angles = meridians.map((line) => azimuth(line[0]));
+    expect(
+      angles.some(
+        (angle) => Math.abs(angle - degToRad(60)) < 1e-6,
+      ),
+    ).toBe(true);
   });
 
-  it('keeps a cone graticule on the cone and starts meridians at the apex', () => {
-    const surface = computeAuxSurfaceParams('conic', 0, 30, 1);
+  it('keeps the cone graticule on the cone and uses the cone constant for azimuth', () => {
+    const params = makeParams({
+      family: 'conic',
+      distortion: 'equidistant',
+      lambda0: 30,
+      phiOrigin: 45,
+    });
+    const surface = computeAuxSurfaceParams('conic', 30, 45, 1);
     if (surface.kind !== 'cone') throw new Error('expected cone');
-    const { meridians, parallels } = computeAuxGraticule(surface);
-    for (const loop of parallels) {
-      for (const point of loop) {
+    const { meridians, parallels } = computeAuxGraticule(params);
+    const tanParallel = Math.tan(degToRad(45));
+
+    expect(meridians.length).toBeGreaterThan(8);
+    expect(parallels.length).toBeGreaterThan(5);
+    for (const line of [...meridians, ...parallels]) {
+      for (const point of line) {
         closeTo(
           radiusFromY(point),
-          Math.abs(surface.apexY - point[1]) * Math.tan(degToRad(30)),
+          Math.abs(surface.apexY - point[1]) * tanParallel,
           1e-6,
+        );
+        expect(point[1]).toBeGreaterThanOrEqual(
+          Math.min(surface.apexY, surface.baseY) - 1e-9,
+        );
+        expect(point[1]).toBeLessThanOrEqual(
+          Math.max(surface.apexY, surface.baseY) + 1e-9,
         );
       }
     }
-    for (const meridian of meridians) {
-      closeTo(meridian[0][0], 0, 1e-9);
-      closeTo(meridian[0][1], surface.apexY, 1e-9);
-      closeTo(meridian[0][2], 0, 1e-9);
-      closeTo(meridian[1][1], surface.baseY, 1e-9);
-      closeTo(radiusFromY(meridian[1]), surface.baseRadius, 1e-9);
+
+    // A parallel is horizontal on the cone, even though its 2D y varies with
+    // longitude. This is the key difference between a cone and a flat map.
+    for (const line of parallels) {
+      const y = line[0][1];
+      for (const point of line) closeTo(point[1], y, 1e-6);
     }
+
+    // The map occupies a sector of 2π·sin(45°), not a full 360° cone.
+    const n = Math.sin(degToRad(45));
+    const span = unwrappedSpan(parallels[0].map(azimuth));
+    closeTo(span, 2 * Math.PI * n, 1e-6);
+
+    // Meridian azimuths are compressed by the cone constant.
+    const meridianAngles = meridians.map((line) => azimuth(line[0]));
+    const expected = [-180, -150, -120, -90, -60, -30, 0, 30, 60, 90, 120, 150, 180]
+      .map((offset) => degToRad(30) + n * degToRad(offset));
+    for (const angle of expected) {
+      expect(
+        meridianAngles.some(
+          (actual) => Math.abs(Math.atan2(Math.sin(actual - angle), Math.cos(actual - angle))) < 1e-6,
+        ),
+        `${radToDeg(angle)}°`,
+      ).toBe(true);
+    }
+
+    // The tangent parallel's axial position comes from the projection's
+    // central-meridian radial distance, not from a fixed grid.
+    const projection = getD3Projection(params);
+    const center = projection([30, 45]) as [number, number];
+    const at0 = projection([30, 0]) as [number, number];
+    const expectedY =
+      surface.tangentY -
+      ((at0[1] - center[1]) * RADIUS * Math.cos(degToRad(45))) / MAP_SCALE;
+    expect(
+      parallels.some((line) => Math.abs(line[0][1] - expectedY) < 1e-6),
+    ).toBe(true);
   });
 
-  it('keeps an azimuthal graticule in the tangent plane', () => {
-    const surface = computeAuxSurfaceParams('azimuthal', 10, 20, 1);
+  it('keeps the azimuthal graticule in the tangent plane and inside its size', () => {
+    const params = makeParams({
+      family: 'azimuthal',
+      distortion: 'equalArea',
+      lambda0: 15,
+      phiOrigin: 25,
+    });
+    const surface = computeAuxSurfaceParams('azimuthal', 15, 25, 1);
     if (surface.kind !== 'plane') throw new Error('expected plane');
-    const { meridians, parallels } = computeAuxGraticule(surface);
+    const { meridians, parallels } = computeAuxGraticule(params);
     const half = surface.size / 2;
+
+    expect(meridians.length).toBeGreaterThan(4);
+    expect(parallels.length).toBeGreaterThan(3);
     for (const loop of [...meridians, ...parallels]) {
       for (const point of loop) {
         closeTo(dot(point, surface.normal), RADIUS, 1e-6);
@@ -174,34 +322,71 @@ describe('computeAuxGraticule', () => {
           point[1] - surface.center[1],
           point[2] - surface.center[2],
         ];
-        expect(Math.hypot(delta[0], delta[1], delta[2])).toBeLessThanOrEqual(
+        // The plane is a square: clamping the two local coordinates is the
+        // correct bound (a corner is half·√2 from the centre).
+        closeTo(dot(delta, surface.normal), 0, 1e-6);
+        expect(Math.abs(dot(delta, surface.east))).toBeLessThanOrEqual(
+          half + 1e-6,
+        );
+        expect(Math.abs(dot(delta, surface.north))).toBeLessThanOrEqual(
           half + 1e-6,
         );
       }
     }
-    for (const meridian of meridians) {
-      closeTo(meridian[0][0], surface.center[0], 1e-9);
-      closeTo(meridian[0][1], surface.center[1], 1e-9);
-      closeTo(meridian[0][2], surface.center[2], 1e-9);
-    }
-  });
 
-  it('respects custom segment counts', () => {
-    const surface = computeAuxSurfaceParams('cylindrical', 0, 0, 1);
-    const graticule = computeAuxGraticule(surface, 4, 2);
-    expect(graticule.meridians).toHaveLength(4);
-    expect(graticule.parallels).toHaveLength(3);
-  });
-
-  it('falls back to defaults for non-finite segment counts', () => {
-    const surface = computeAuxSurfaceParams('conic', 0, 30, 1);
-    const graticule = computeAuxGraticule(
-      surface,
-      Number.NaN,
-      Number.POSITIVE_INFINITY,
+    // The central meridian passes through the tangent point.
+    const central = meridians.some((line) =>
+      line.some(
+        (point) =>
+          Math.hypot(
+            point[0] - surface.center[0],
+            point[1] - surface.center[1],
+            point[2] - surface.center[2],
+          ) < 1e-6,
+      ),
     );
-    expect(graticule.meridians).toHaveLength(16);
-    expect(graticule.parallels).toHaveLength(7);
+    expect(central).toBe(true);
+  });
+
+  it('supports custom step sizes and falls back for invalid ones', () => {
+    const params = makeParams({
+      family: 'cylindrical',
+      distortion: 'equidistant',
+      phiOrigin: 30,
+    });
+    const dense = computeAuxGraticule(params);
+    const sparse = computeAuxGraticule(params, {
+      meridianStepDeg: 90,
+      parallelStepDeg: 30,
+      sampleStepDeg: 10,
+    });
+    expect(sparse.meridians.length).toBeLessThan(dense.meridians.length);
+    expect(sparse.parallels.length).toBeLessThan(dense.parallels.length);
+
+    const fallback = computeAuxGraticule(params, {
+      meridianStepDeg: Number.NaN,
+      parallelStepDeg: Number.POSITIVE_INFINITY,
+      sampleStepDeg: 0,
+    });
+    expect(fallback.meridians.length).toBe(dense.meridians.length);
+    expect(fallback.parallels.length).toBe(dense.parallels.length);
+  });
+
+  it('uses the same signed cone sector for a southern cone', () => {
+    const params = makeParams({
+      family: 'conic',
+      distortion: 'conformal',
+      lambda0: 0,
+      phiOrigin: -45,
+    });
+    const surface = computeAuxSurfaceParams('conic', 0, -45, 1);
+    if (surface.kind !== 'cone') throw new Error('expected cone');
+    const { parallels } = computeAuxGraticule(params);
+    const span = unwrappedSpan(parallels[0].map(azimuth));
+    closeTo(span, 2 * Math.PI * Math.sin(degToRad(45)), 1e-6);
+    for (const point of parallels[0]) {
+      expect(point[1]).toBeLessThan(Math.abs(surface.apexY));
+    }
   });
 });
 
@@ -245,6 +430,19 @@ describe('computeAuxSphereIntersections', () => {
     for (const [x, y, z] of rings[0]) {
       closeTo(Math.hypot(x, y, z), RADIUS, 1e-6);
       closeTo(y, RADIUS * Math.sin(degToRad(30)), 1e-6);
+    }
+  });
+
+  it('draws only the cone sector of the intersection ring', () => {
+    for (const parallel of [10, 30, 45, 85, -10, -45, -85]) {
+      const rings = computeAuxSphereIntersections('conic', 30, parallel, 1);
+      expect(rings, `parallel ${parallel}`).toHaveLength(1);
+      const span = unwrappedSpan(rings[0].map(azimuth));
+      closeTo(
+        span,
+        2 * Math.PI * Math.sin(degToRad(Math.abs(parallel))),
+        1e-6,
+      );
     }
   });
 
