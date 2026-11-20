@@ -27,7 +27,7 @@ export interface MapLayers {
   borders: FeatureCollection | null;
 }
 
-export interface GeoSource {
+interface GeoSource {
   key: GeoResolution;
   url: string;
 }
@@ -50,28 +50,51 @@ export const GEO_DATA_ERROR = 'Не удалось загрузить геода
 
 type FetchLike = typeof fetch;
 
+function isDrawableRing(ring: unknown): boolean {
+  return Array.isArray(ring) && ring.length >= 4;
+}
+
+function isDrawableLine(line: unknown): boolean {
+  return Array.isArray(line) && line.length >= 2;
+}
+
 /**
  * Structural drawability check used before a layer is accepted or used as a
  * fallback. A feature with a null/empty geometry cannot be drawn by the 2D map
  * or the 3D globe, even though the TopoJSON parser returns it successfully.
+ *
+ * The guards are intentionally structural rather than trust-based: a malformed
+ * payload must not crash the loader, it must simply be rejected.
  */
 export function hasDrawableGeometry(geometry: Geometry | null): boolean {
-  if (!geometry) return false;
+  if (!geometry || typeof geometry !== 'object') return false;
 
   switch (geometry.type) {
     case 'Polygon':
       // A polygon is defined by its exterior ring; holes alone cannot draw it.
-      return (geometry.coordinates[0]?.length ?? 0) >= 4;
+      return (
+        Array.isArray(geometry.coordinates) &&
+        isDrawableRing(geometry.coordinates[0])
+      );
     case 'MultiPolygon':
-      return geometry.coordinates.some(
-        (polygon) => (polygon[0]?.length ?? 0) >= 4,
+      return (
+        Array.isArray(geometry.coordinates) &&
+        geometry.coordinates.some(
+          (polygon) => Array.isArray(polygon) && isDrawableRing(polygon[0]),
+        )
       );
     case 'LineString':
-      return geometry.coordinates.length >= 2;
+      return isDrawableLine(geometry.coordinates);
     case 'MultiLineString':
-      return geometry.coordinates.some((line) => line.length >= 2);
+      return (
+        Array.isArray(geometry.coordinates) &&
+        geometry.coordinates.some(isDrawableLine)
+      );
     case 'GeometryCollection':
-      return geometry.geometries.some(hasDrawableGeometry);
+      return (
+        Array.isArray(geometry.geometries) &&
+        geometry.geometries.some(hasDrawableGeometry)
+      );
     case 'Point':
     case 'MultiPoint':
       // Points are valid GeoJSON, but neither the map nor the globe draws them.
@@ -99,9 +122,11 @@ function readFeatureCollection(
 
   // A feature without drawable geometry cannot draw anything; treat it as
   // empty so the store does not report a successful load with a blank map.
-  const features = collection.features.filter((item) =>
-    hasDrawableGeometry(item.geometry),
-  );
+  const features = Array.isArray(collection.features)
+    ? collection.features.filter((item) =>
+        hasDrawableGeometry(item?.geometry ?? null),
+      )
+    : [];
   return features.length > 0
     ? { type: 'FeatureCollection', features }
     : null;
@@ -173,8 +198,9 @@ export async function loadAllGeoData(
 export function hasDrawableFeatures(
   collection: FeatureCollection<Geometry | null> | null | undefined,
 ): boolean {
-  return Boolean(
-    collection?.features.some((item) => hasDrawableGeometry(item.geometry)),
+  if (!collection || !Array.isArray(collection.features)) return false;
+  return collection.features.some((item) =>
+    hasDrawableGeometry(item?.geometry ?? null),
   );
 }
 

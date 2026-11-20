@@ -11,6 +11,7 @@ import {
   radToDeg,
 } from '../constants/geometry';
 import {
+  DEFAULT_PHI_ORIGIN,
   isProjectionFamily,
   normalizeNumericParam,
 } from '../domain/projection';
@@ -79,7 +80,9 @@ export function computeAuxSurfaceParams(
 ): AuxSurfaceParams {
   const safeFamily = isProjectionFamily(family) ? family : 'cylindrical';
   const safeLambda0 = normalizeNumericParam('lambda0', lambda0);
-  const safePhiOrigin = normalizeNumericParam('phiOrigin', phiOrigin);
+  const safePhiOrigin = Number.isFinite(phiOrigin)
+    ? normalizeNumericParam('phiOrigin', phiOrigin)
+    : DEFAULT_PHI_ORIGIN[safeFamily];
   const safeScaleFactor = normalizeNumericParam('scaleFactor', scaleFactor);
   const sphereRadius =
     Number.isFinite(radius) && radius > 0 ? radius : RADIUS;

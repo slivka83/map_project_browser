@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useCallback, useState } from 'react';
 import { useAppStore } from '../store/useAppStore';
 import { useProjectionParams } from '../store/selectors';
 import {
@@ -24,11 +24,16 @@ export default function ControlPanel() {
   const setFamily = useAppStore((s) => s.setFamily);
   const resetParams = useAppStore((s) => s.resetParams);
   const applyPreset = useAppStore((s) => s.applyPreset);
+  const closeCatalog = useCallback(() => setCatalogOpen(false), []);
 
   return (
     <div className="flex flex-col gap-3.5 px-3 py-3">
       <div className="flex items-center gap-1">
-        <div className="flex overflow-hidden rounded-md border border-neon-blue/50 bg-panel-bg drop-shadow-[0_0_3px_var(--color-neon-blue-soft)]">
+        <div
+          role="group"
+          aria-label="Семейство проекций"
+          className="flex overflow-hidden rounded-md border border-neon-blue/50 bg-panel-bg drop-shadow-[0_0_3px_var(--color-neon-blue-soft)]"
+        >
           {FAMILY_OPTIONS.map((option, index) => (
             <button
               key={option.value}
@@ -101,10 +106,7 @@ export default function ControlPanel() {
       />
 
       {catalogOpen && (
-        <EpsgCatalog
-          onClose={() => setCatalogOpen(false)}
-          applyPreset={applyPreset}
-        />
+        <EpsgCatalog onClose={closeCatalog} applyPreset={applyPreset} />
       )}
     </div>
   );

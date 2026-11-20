@@ -161,7 +161,10 @@ describe('Map2D', () => {
     retry.mockRestore();
   });
 
-  it('shows a ready-but-empty state when all datasets are missing', () => {
+  it('shows a ready-but-empty state with a retry action', () => {
+    const retry = vi
+      .spyOn(useAppStore.getState(), 'loadGeoData')
+      .mockResolvedValue();
     act(() =>
       useAppStore.setState({
         geoData: { detailed: null, lightweight: null },
@@ -172,6 +175,9 @@ describe('Map2D', () => {
     expect(screen.getByTestId('map-status').textContent).toContain(
       'Геоданные недоступны',
     );
+    fireEvent.click(screen.getByRole('button', { name: 'Повторить' }));
+    expect(retry).toHaveBeenCalledTimes(1);
+    retry.mockRestore();
   });
 
   it('does not treat an empty land collection as a drawable map', () => {

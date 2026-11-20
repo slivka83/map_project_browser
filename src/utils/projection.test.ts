@@ -203,6 +203,17 @@ describe('getD3Projection', () => {
     expect(projection([0, 0])).toEqual(reference([0, 0]));
   });
 
+  it('falls back to the conic default for a non-finite phiOrigin', () => {
+    const broken = getD3Projection(
+      makeParams({ family: 'conic', phiOrigin: Number.NaN }),
+    );
+    const expected = getD3Projection(
+      makeParams({ family: 'conic', phiOrigin: 45 }),
+    );
+    expect(broken.rotate()).toEqual(expected.rotate());
+    expect(broken([20, 10])).toEqual(expected([20, 10]));
+  });
+
   it('normalizes the stereographic half-scale convention', () => {
     const stereographic = getD3Projection(
       makeParams({ family: 'azimuthal', distortion: 'conformal' }),
@@ -531,6 +542,62 @@ describe('fitProjectionToView', () => {
     expect(Number.isFinite(bounds[0][0])).toBe(true);
     expect(bounds[1][0] - bounds[0][0]).toBeGreaterThan(W * 0.3);
     expect(bounds[1][1] - bounds[0][1]).toBeGreaterThan(H * 0.3);
+  });
+
+  it('fits extreme but valid standard parallels without collapsing', () => {
+    const cases: ProjectionParams[] = [
+      makeParams({
+        family: 'cylindrical',
+        distortion: 'conformal',
+        phiOrigin: 85,
+      }),
+      makeParams({
+        family: 'cylindrical',
+        distortion: 'equalArea',
+        phiOrigin: -85,
+      }),
+      makeParams({ family: 'conic', distortion: 'conformal', phiOrigin: 10 }),
+      makeParams({ family: 'conic', distortion: 'equalArea', phiOrigin: -85 }),
+      makeParams({
+        family: 'conic',
+        distortion: 'equidistant',
+        phiOrigin: 85,
+      }),
+      makeParams({
+        family: 'azimuthal',
+        distortion: 'conformal',
+        phiOrigin: -90,
+      }),
+      makeParams({
+        family: 'azimuthal',
+        distortion: 'equalArea',
+        phiOrigin: 90,
+      }),
+    ];
+
+    for (const params of cases) {
+      const projection = fitProjectionToView(
+        getD3Projection(params),
+        W,
+        H,
+        makeFitTarget(params),
+        M,
+      );
+      const bounds = d3Geo.geoPath(projection).bounds(makeFitTarget(params));
+      expect(Number.isFinite(bounds[0][0])).toBe(true);
+      expect(Number.isFinite(bounds[0][1])).toBe(true);
+      expect(Number.isFinite(bounds[1][0])).toBe(true);
+      expect(Number.isFinite(bounds[1][1])).toBe(true);
+
+      const width = bounds[1][0] - bounds[0][0];
+      const height = bounds[1][1] - bounds[0][1];
+      // Some extreme secant cylinders are legitimately very narrow (e.g.
+      // equal-area at φ₀ = 85°), so require a real map plus one filled axis
+      // rather than a square-ish viewport.
+      expect(width).toBeGreaterThan(1);
+      expect(height).toBeGreaterThan(1);
+      expect(Math.max(width / W, height / H)).toBeGreaterThan(0.5);
+    }
   });
 
   it('handles a tiny viewport and a zero margin', () => {

@@ -63,6 +63,7 @@ describe('ControlPanel', () => {
   it('resets params to the current family defaults', () => {
     render(<ControlPanel />);
     fireEvent.click(screen.getByRole('button', { name: 'Коническая' }));
+    expect(useAppStore.getState().phiOrigin).toBe(45);
     fireEvent.change(screen.getByRole('slider', { name: 'Центральный меридиан' }), {
       target: { value: '60' },
     });
@@ -73,6 +74,7 @@ describe('ControlPanel', () => {
     expect(state.family).toBe('conic');
     expect(state.distortion).toBe('equidistant');
     expect(state.lambda0).toBe(0);
+    expect(state.phiOrigin).toBe(45);
   });
 
   it('changes the distortion through the custom dropdown', () => {

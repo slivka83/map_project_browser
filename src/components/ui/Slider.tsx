@@ -1,6 +1,6 @@
 import { labelClass } from './styles';
 
-export interface SliderProps {
+interface SliderProps {
   label: string;
   value: number;
   min: number;
@@ -22,10 +22,8 @@ export default function Slider({
   title,
 }: SliderProps) {
   return (
-    <div className="flex items-center gap-[12px]">
-      <span title={title} className={`${labelClass} w-40 shrink-0`}>
-        {label}
-      </span>
+    <div className="flex items-center gap-[12px]" title={title}>
+      <span className={`${labelClass} w-40 shrink-0`}>{label}</span>
       <div className="flex flex-1 items-center gap-[4px]">
         <input
           type="range"

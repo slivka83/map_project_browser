@@ -27,6 +27,12 @@ const DISTORTIONS: DistortionModel[] = [
   'equidistant',
 ];
 
+const metric = (params: ProjectionParams): number => {
+  const value = computeAreaDistortion(params);
+  expect(value).not.toBeNull();
+  return value as number;
+};
+
 describe('computeAreaDistortion', () => {
   it('normalizes every projection to the same reference area scale', () => {
     const nominal = MAP_SCALE * MAP_SCALE;
@@ -208,10 +214,7 @@ describe('computeAreaDistortion', () => {
         phiOrigin: family === 'conic' ? 45 : 30,
       });
       const rotated = { ...base, lambda0: 90 };
-      expect(computeAreaDistortion(rotated)).toBeCloseTo(
-        computeAreaDistortion(base),
-        6,
-      );
+      expect(metric(rotated)).toBeCloseTo(metric(base), 6);
     }
   });
 
@@ -235,18 +238,14 @@ describe('computeAreaDistortion', () => {
 
   it('does not depend on the 3D immersion scaleFactor', () => {
     for (const phiOrigin of [0, 30, 45]) {
-      const a = computeAreaDistortion(
-        makeParams({ phiOrigin, scaleFactor: 0.9 }),
-      );
-      const b = computeAreaDistortion(
-        makeParams({ phiOrigin, scaleFactor: 1.1 }),
-      );
+      const a = metric(makeParams({ phiOrigin, scaleFactor: 0.9 }));
+      const b = metric(makeParams({ phiOrigin, scaleFactor: 1.1 }));
       expect(a).toBeCloseTo(b, 9);
     }
   });
 
   it('normalizes out-of-range direct inputs', () => {
-    const clamped = computeAreaDistortion(
+    const clamped = metric(
       makeParams({
         family: 'azimuthal',
         distortion: 'conformal',
@@ -255,7 +254,7 @@ describe('computeAreaDistortion', () => {
         scaleFactor: 5,
       }),
     );
-    const expected = computeAreaDistortion(
+    const expected = metric(
       makeParams({
         family: 'azimuthal',
         distortion: 'conformal',

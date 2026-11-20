@@ -15,7 +15,7 @@ export const DISTORTION_LABEL: Record<DistortionModel, string> = {
   equidistant: 'Равнопромежуточная',
 };
 
-export interface LabeledOption<T extends string> {
+interface LabeledOption<T extends string> {
   value: T;
   label: string;
 }

@@ -1,5 +1,12 @@
 import { describe, it, expect } from 'vitest';
-import { AUX_LENGTH, CONE_MAX_PARALLEL, CONE_MIN_PARALLEL, RADIUS, degToRad } from '../constants/geometry';
+import {
+  AUX_LENGTH,
+  CONE_MAX_PARALLEL,
+  CONE_MIN_PARALLEL,
+  RADIUS,
+  degToRad,
+  radToDeg,
+} from '../constants/geometry';
 import {
   computeAuxGraticule,
   computeAuxSphereIntersections,
@@ -100,6 +107,18 @@ describe('computeAuxSurfaceParams', () => {
     expect(invalidRadius).toEqual(
       computeAuxSurfaceParams('cylindrical', 0, 0, 1),
     );
+
+    // A damaged conic φ₀ must not silently become the cylinder limit.
+    const invalidConicPhi = computeAuxSurfaceParams(
+      'conic',
+      0,
+      Number.NaN,
+      1,
+    );
+    expect(invalidConicPhi.kind).toBe('cone');
+    if (invalidConicPhi.kind === 'cone') {
+      expect(radToDeg(invalidConicPhi.standardParallelRad)).toBeCloseTo(45, 9);
+    }
   });
 });
 

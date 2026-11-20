@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import {
   DEFAULT_DISTORTION,
+  DEFAULT_PHI_ORIGIN,
   defaultParamsForFamily,
   isDistortionModel,
   isNumericParam,
@@ -27,7 +28,11 @@ export type {
   ProjectionFamily,
   ProjectionParams,
 } from '../domain/projection';
-export { DEFAULT_DISTORTION, defaultParamsForFamily };
+export {
+  DEFAULT_DISTORTION,
+  DEFAULT_PHI_ORIGIN,
+  defaultParamsForFamily,
+};
 
 export interface AppState extends ProjectionParams {
   showTissot: boolean;
@@ -79,9 +84,15 @@ export const useAppStore = create<AppState>((set, get) => ({
   setDistortion: (value) => {
     if (isDistortionModel(value)) set({ distortion: value });
   },
-  setShowTissot: (value) => set({ showTissot: value }),
-  setShowBorders: (value) => set({ showBorders: value }),
-  setDetailedMap: (value) => set({ detailedMap: value }),
+  setShowTissot: (value) => {
+    if (typeof value === 'boolean') set({ showTissot: value });
+  },
+  setShowBorders: (value) => {
+    if (typeof value === 'boolean') set({ showBorders: value });
+  },
+  setDetailedMap: (value) => {
+    if (typeof value === 'boolean') set({ detailedMap: value });
+  },
   setFamily: (family) => {
     if (isProjectionFamily(family)) set(defaultParamsForFamily(family));
   },
@@ -96,11 +107,9 @@ export const useAppStore = create<AppState>((set, get) => ({
     if (state.geoDataStatus === 'ready' && hasGeoLand(state.geoData)) {
       return Promise.resolve();
     }
-    if (state.geoDataStatus === 'loading') {
-      // A manually-seeded loading state without a shared request: nothing to
-      // wait for, and starting a second request would break idempotence.
-      return Promise.resolve();
-    }
+    // `loading` is not a no-op by itself: a manually restored/persisted state
+    // could be stuck in it without an in-flight request. Only the shared
+    // promise above can prove that a request is actually running.
 
     set({ geoDataStatus: 'loading', geoDataError: null });
 

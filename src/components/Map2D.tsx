@@ -75,27 +75,31 @@ function MapStatus() {
   const geoDataError = useAppStore((s) => s.geoDataError);
   const loadGeoData = useAppStore((s) => s.loadGeoData);
 
+  const failed = geoDataStatus === 'error';
+  const empty = geoDataStatus === 'ready';
+  const retryable = failed || empty;
+
   return (
     <div
       role="status"
       data-testid="map-status"
       className="absolute inset-0 flex flex-col items-center justify-center gap-2 text-center text-[12px] text-gray-400"
     >
-      {geoDataStatus === 'error' ? (
-        <>
-          <span>{geoDataError || GEO_DATA_ERROR}</span>
-          <button
-            type="button"
-            onClick={() => void loadGeoData()}
-            className="rounded border border-neon-blue/50 px-3 py-1 text-neon-blue transition hover:bg-neon-blue/10"
-          >
-            Повторить
-          </button>
-        </>
-      ) : geoDataStatus === 'ready' ? (
-        <span>Геоданные недоступны</span>
-      ) : (
-        <span>Загрузка карты…</span>
+      <span>
+        {failed
+          ? geoDataError || GEO_DATA_ERROR
+          : empty
+            ? 'Геоданные недоступны'
+            : 'Загрузка карты…'}
+      </span>
+      {retryable && (
+        <button
+          type="button"
+          onClick={() => void loadGeoData()}
+          className="rounded border border-neon-blue/50 px-3 py-1 text-neon-blue transition hover:bg-neon-blue/10"
+        >
+          Повторить
+        </button>
       )}
     </div>
   );
@@ -144,7 +148,9 @@ export default function Map2D() {
   }, [mapParams, width, height]);
 
   // The metric is only meaningful once a map is actually rendered; while the
-  // data is loading it is both invisible and needless work.
+  // data is loading it is both invisible and needless work. It must use its own
+  // raw projection: the fitted map scale is arbitrary, while the nominal area
+  // scale is MAP_SCALE².
   const areaDistortion = useMemo(
     () => (mapAvailable ? computeAreaDistortion(mapParams) : null),
     [mapAvailable, mapParams],
@@ -157,18 +163,23 @@ export default function Map2D() {
 
   const landPaths = useMemo(() => {
     if (!layers.land) return [];
-    return layers.land.features.map((feature) => pathGenerator(feature) ?? '');
+    return layers.land.features
+      .map((feature) => pathGenerator(feature) ?? '')
+      .filter((path) => path.length > 0);
   }, [layers.land, pathGenerator]);
 
   const borderPaths = useMemo(() => {
     if (!showBorders || !layers.borders) return [];
-    return layers.borders.features.map(
-      (feature) => pathGenerator(feature) ?? '',
-    );
+    return layers.borders.features
+      .map((feature) => pathGenerator(feature) ?? '')
+      .filter((path) => path.length > 0);
   }, [layers.borders, showBorders, pathGenerator]);
 
   const tissotPaths = useMemo(
-    () => tissotCircles.map((circle) => pathGenerator(circle) ?? ''),
+    () =>
+      tissotCircles
+        .map((circle) => pathGenerator(circle) ?? '')
+        .filter((path) => path.length > 0),
     [tissotCircles, pathGenerator],
   );
 
@@ -223,7 +234,11 @@ export default function Map2D() {
 
       {!mapAvailable && <MapStatus />}
 
-      <div className="absolute right-3 top-3 z-10 flex items-start gap-1">
+      <div
+        role="group"
+        aria-label="Слои карты"
+        className="absolute right-3 top-3 z-10 flex items-start gap-1"
+      >
         <OverlayButton
           label="Индикатрисы Тиссо"
           active={showTissot}

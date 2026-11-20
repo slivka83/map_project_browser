@@ -4,7 +4,8 @@
 // the natural reference point (equator / standard parallel / tangent point) is
 // MAP_SCALE. The nominal local area scale is therefore MAP_SCALE². For each
 // sampled cell we compare the projected area with the true spherical area and
-// average the absolute relative deviation, weighted by cos φ (the area element).
+// average the absolute relative deviation, weighted by the cell's exact
+// spherical area (sin φ_north − sin φ_south).
 //
 // Equal-area projections report ~0%. Conformal/equidistant projections report a
 // positive percentage. Unlike the old "excess over the least-distorted cell"
@@ -23,6 +24,7 @@ const SAMPLE_HALF_SIZE_DEG = 0.1;
 const NOMINAL_AREA_SCALE = MAP_SCALE * MAP_SCALE;
 
 type Point = [number, number];
+type Projection = ReturnType<typeof getD3Projection>;
 
 function orient(a: Point, b: Point, c: Point): number {
   return (b[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (b[1] - a[1]);
@@ -46,7 +48,7 @@ function quadSelfIntersects(p: Point[]): boolean {
 // small lon/lat quad. Returns null when a corner is non-finite or the quad folds
 // onto itself (a projection seam or a singularity).
 export function measureLocalAreaScale(
-  projection: ReturnType<typeof getD3Projection>,
+  projection: Projection,
   lon: number,
   lat: number,
   d: number,
@@ -107,9 +109,18 @@ function isNearProjectionSeam(
 
 /**
  * Area-weighted mean absolute areal distortion (in percent) over the region the
- * map is fitted to. Returns 0 when no valid samples are available.
+ * map is fitted to.
+ *
+ * Returns `null` when no valid sample exists. Returning 0 in that case would
+ * display a misleading “0% distortion” even though nothing was measured.
+ *
+ * The metric is always measured on the raw `MAP_SCALE` projection, not on the
+ * fitted one: the nominal area `MAP_SCALE²` would otherwise no longer match the
+ * projection's actual reference scale.
  */
-export function computeAreaDistortion(params: ProjectionParams): number {
+export function computeAreaDistortion(
+  params: ProjectionParams,
+): number | null {
   const normalized = normalizeProjectionParams(params);
   const projection = getD3Projection(normalized);
   const skipSeam = normalized.family !== 'azimuthal';
@@ -118,6 +129,13 @@ export function computeAreaDistortion(params: ProjectionParams): number {
   let denominator = 0;
 
   for (let lat = -CLIP_LAT; lat <= CLIP_LAT; lat += SAMPLE_STEP_DEG) {
+    const south = lat - SAMPLE_HALF_SIZE_DEG;
+    const north = lat + SAMPLE_HALF_SIZE_DEG;
+    // A cell entirely inside the sphere is required for the exact spherical
+    // area formula. With CLIP_LAT = 85 this is always true; the guard keeps the
+    // metric safe if the clip is ever widened.
+    if (south < -90 || north > 90) continue;
+
     for (let lon = -180; lon < 180; lon += SAMPLE_STEP_DEG) {
       if (
         skipSeam &&
@@ -142,11 +160,17 @@ export function computeAreaDistortion(params: ProjectionParams): number {
       const ratio = scale / NOMINAL_AREA_SCALE;
       if (!Number.isFinite(ratio)) continue;
 
-      const weight = Math.cos(degToRad(lat));
+      // Exact spherical area of the cell, up to the common Δλ factor:
+      // ∫ sin φ dφ = sin φ_north - sin φ_south. Using cos φ here would only be
+      // a first-order approximation of the same weight.
+      const weight =
+        Math.sin(degToRad(north)) - Math.sin(degToRad(south));
+      if (!(weight > 0)) continue;
+
       numerator += weight * Math.abs(ratio - 1);
       denominator += weight;
     }
   }
 
-  return denominator > 0 ? (numerator / denominator) * 100 : 0;
+  return denominator > 0 ? (numerator / denominator) * 100 : null;
 }

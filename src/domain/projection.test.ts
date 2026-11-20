@@ -20,7 +20,9 @@ describe('projection domain', () => {
       scaleFactor: 1,
     });
     expect(defaultParamsForFamily('conic').distortion).toBe('equidistant');
+    expect(defaultParamsForFamily('conic').phiOrigin).toBe(45);
     expect(defaultParamsForFamily('azimuthal').distortion).toBe('equalArea');
+    expect(defaultParamsForFamily('azimuthal').phiOrigin).toBe(0);
     expect(DEFAULT_DISTORTION).toEqual({
       cylindrical: 'conformal',
       conic: 'equidistant',
@@ -59,6 +61,35 @@ describe('projection domain', () => {
       phiOrigin: -90,
       scaleFactor: 1.1,
     });
+  });
+
+  it('uses the family default for a non-finite phiOrigin', () => {
+    const base = {
+      distortion: 'equidistant' as const,
+      lambda0: 0,
+      scaleFactor: 1,
+    };
+    expect(
+      normalizeProjectionParams({
+        ...base,
+        family: 'conic',
+        phiOrigin: Number.NaN,
+      }).phiOrigin,
+    ).toBe(45);
+    expect(
+      normalizeProjectionParams({
+        ...base,
+        family: 'cylindrical',
+        phiOrigin: Number.POSITIVE_INFINITY,
+      }).phiOrigin,
+    ).toBe(0);
+    expect(
+      normalizeProjectionParams({
+        ...base,
+        family: 'azimuthal',
+        phiOrigin: Number.NEGATIVE_INFINITY,
+      }).phiOrigin,
+    ).toBe(0);
   });
 
   it('falls back to safe family/distortion values at runtime', () => {

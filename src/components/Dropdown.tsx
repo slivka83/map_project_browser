@@ -1,6 +1,12 @@
-import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
+import {
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type KeyboardEvent,
+} from 'react';
 
-export interface DropdownOption<T extends string> {
+interface DropdownOption<T extends string> {
   value: T;
   label: string;
 }
@@ -47,12 +53,40 @@ export default function Dropdown<T extends string = string>({
   initialOpen = false,
 }: Props<T>) {
   const [open, setOpen] = useState(initialOpen);
-  const ref = useRef<HTMLDivElement>(null);
+  const [activeIndex, setActiveIndex] = useState(0);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const itemRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  const listboxId = useId();
+  const containerRef = useRef<HTMLDivElement>(null);
+
+  const items: DropdownOption<T>[] =
+    allLabel !== undefined
+      ? [{ value: '' as T, label: allLabel }, ...options]
+      : options;
+
+  const selectedIndex = items.findIndex((option) => option.value === value);
+  const current =
+    selectedIndex >= 0 ? items[selectedIndex] : items[0];
+  // A value signature keeps the focus effect stable even when a caller passes a
+  // freshly mapped options array on every parent render.
+  const optionSignature = options.map((option) => option.value).join('\u0000');
+
+  // Opening the menu moves focus to the selected (or first) item. This mirrors
+  // the native <select> experience and makes the menu usable without a mouse.
+  useEffect(() => {
+    if (!open) return;
+    const index = selectedIndex >= 0 ? selectedIndex : 0;
+    setActiveIndex(index);
+    itemRefs.current[index]?.focus();
+  }, [open, selectedIndex, optionSignature, allLabel]);
 
   useEffect(() => {
     if (!open) return;
     const onDocumentClick = (event: MouseEvent) => {
-      if (ref.current && !ref.current.contains(event.target as Node)) {
+      if (
+        containerRef.current &&
+        !containerRef.current.contains(event.target as Node)
+      ) {
         setOpen(false);
         onClose?.();
       }
@@ -61,12 +95,46 @@ export default function Dropdown<T extends string = string>({
     return () => document.removeEventListener('mousedown', onDocumentClick);
   }, [open, onClose]);
 
-  const items: DropdownOption<T>[] =
-    allLabel !== undefined
-      ? [{ value: '' as T, label: allLabel }, ...options]
-      : options;
+  const close = (restoreFocus: boolean): void => {
+    setOpen(false);
+    onClose?.();
+    if (restoreFocus) triggerRef.current?.focus();
+  };
 
-  const current = items.find((option) => option.value === value) ?? items[0];
+  const focusItem = (index: number): void => {
+    if (items.length === 0) return;
+    const next = ((index % items.length) + items.length) % items.length;
+    setActiveIndex(next);
+    itemRefs.current[next]?.focus();
+  };
+
+  const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (event.key === 'Escape' && open) {
+      event.stopPropagation();
+      close(true);
+      return;
+    }
+
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      event.preventDefault();
+      if (!open) {
+        setOpen(true);
+        return;
+      }
+      focusItem(activeIndex + (event.key === 'ArrowDown' ? 1 : -1));
+      return;
+    }
+
+    if (!open) return;
+
+    if (event.key === 'Home') {
+      event.preventDefault();
+      focusItem(0);
+    } else if (event.key === 'End') {
+      event.preventDefault();
+      focusItem(items.length - 1);
+    }
+  };
 
   const triggerClass =
     variant === 'button'
@@ -78,44 +146,52 @@ export default function Dropdown<T extends string = string>({
       ? 'absolute z-20 mt-1 w-full overflow-hidden rounded border border-neon-blue/50 bg-panel-bg py-1 shadow-2xl shadow-black/60'
       : 'absolute left-0 top-full z-30 mt-1 max-h-48 w-44 overflow-auto rounded border border-neon-blue/50 bg-panel-bg py-1 shadow-2xl shadow-black/60';
 
-  const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (event.key === 'Escape' && open) {
-      event.stopPropagation();
-      setOpen(false);
-      onClose?.();
-    }
-  };
-
   return (
     <div
-      ref={ref}
+      ref={containerRef}
       onKeyDown={handleKeyDown}
+      onBlur={(event) => {
+        if (!open) return;
+        const next = event.relatedTarget;
+        if (next instanceof Node && containerRef.current?.contains(next)) {
+          return;
+        }
+        setOpen(false);
+        onClose?.();
+      }}
       className={variant === 'button' ? 'relative w-full flex-1' : 'relative'}
     >
       <button
+        ref={triggerRef}
         type="button"
         onClick={() => setOpen((isOpen) => !isOpen)}
-        aria-haspopup="true"
+        aria-haspopup="listbox"
         aria-expanded={open}
+        aria-controls={open ? listboxId : undefined}
         className={triggerClass}
       >
         <span className="truncate">{current?.label ?? ''}</span>
         <Caret open={open} />
       </button>
       {open && (
-        <ul className={menuClass}>
-          {items.map((option) => (
+        <ul id={listboxId} className={menuClass}>
+          {items.map((option, index) => (
             <li key={option.value}>
               <button
+                ref={(element) => {
+                  itemRefs.current[index] = element;
+                }}
                 type="button"
                 aria-current={option.value === value ? 'true' : undefined}
+                onFocus={() => setActiveIndex(index)}
                 onClick={() => {
                   onChange(option.value);
                   setOpen(false);
                   onClose?.();
+                  triggerRef.current?.focus();
                 }}
                 className={`block w-full px-2 py-1 text-left text-[11px] transition ${
-                  option.value === value
+                  option.value === value || index === activeIndex
                     ? 'bg-neon-blue/20 text-neon-blue'
                     : 'text-white/80 hover:bg-neon-blue/10 hover:text-neon-blue'
                 }`}

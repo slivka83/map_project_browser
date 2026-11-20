@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { EPSG_PRESETS } from '../constants/epsgPresets';
 import type { EpsgEntry } from '../constants/epsgPresets';
@@ -38,6 +38,9 @@ const EMPTY_FILTERS: Filters = {
   name: '',
   units: '',
 };
+
+const FOCUSABLE_SELECTOR =
+  'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
 function unique(values: string[]): string[] {
   return Array.from(new Set(values));
@@ -118,13 +121,51 @@ interface Props {
 export default function EpsgCatalog({ onClose, applyPreset }: Props) {
   const [active, setActive] = useState<FilterKey | null>(null);
   const [filters, setFilters] = useState<Filters>(EMPTY_FILTERS);
+  const dialogRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
+    const previouslyFocused =
+      document.activeElement instanceof HTMLElement
+        ? document.activeElement
+        : null;
+    const dialog = dialogRef.current;
+    const focusables = (): HTMLElement[] =>
+      dialog
+        ? Array.from(
+            dialog.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR),
+          )
+        : [];
+
+    focusables()[0]?.focus();
+
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') onClose();
+      if (event.key === 'Escape') {
+        onClose();
+        return;
+      }
+      if (event.key !== 'Tab' || !dialog) return;
+
+      const items = focusables();
+      if (items.length === 0) return;
+      const first = items[0];
+      const last = items[items.length - 1];
+      const activeElement = document.activeElement;
+      const inside = activeElement instanceof Node && dialog.contains(activeElement);
+
+      if (event.shiftKey && (!inside || activeElement === first)) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && (!inside || activeElement === last)) {
+        event.preventDefault();
+        first.focus();
+      }
     };
+
     window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      previouslyFocused?.focus();
+    };
   }, [onClose]);
 
   const rows = useMemo(
@@ -147,9 +188,11 @@ export default function EpsgCatalog({ onClose, applyPreset }: Props) {
       onClick={onClose}
     >
       <div
+        ref={dialogRef}
         role="dialog"
         aria-modal="true"
         aria-labelledby="epsg-catalog-title"
+        tabIndex={-1}
         className="flex h-[80vh] w-[920px] max-w-[calc(100vw_-_2rem)] flex-col overflow-hidden rounded-lg border border-white/10 bg-panel-bg p-4 shadow-2xl"
         onClick={(event) => event.stopPropagation()}
       >

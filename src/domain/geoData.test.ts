@@ -164,6 +164,40 @@ describe('geoData', () => {
     ).toBe(true);
   });
 
+  it('rejects malformed geometry structures without throwing', () => {
+    const collectionWith = (geometry: unknown): FeatureCollection =>
+      ({
+        type: 'FeatureCollection',
+        features: [{ type: 'Feature', properties: {}, geometry }],
+      }) as FeatureCollection;
+
+    expect(
+      hasDrawableFeatures({
+        type: 'FeatureCollection',
+        features: null,
+      } as unknown as FeatureCollection),
+    ).toBe(false);
+
+    for (const geometry of [
+      { type: 'Polygon', coordinates: null },
+      { type: 'Polygon', coordinates: [null] },
+      { type: 'MultiPolygon', coordinates: [null] },
+      { type: 'MultiPolygon', coordinates: [[null]] },
+      { type: 'LineString', coordinates: null },
+      { type: 'LineString', coordinates: [null] },
+      { type: 'MultiLineString', coordinates: [null] },
+      { type: 'GeometryCollection', geometries: null },
+      { type: 'GeometryCollection', geometries: [null] },
+      42,
+      'not a geometry',
+    ]) {
+      expect(
+        hasDrawableFeatures(collectionWith(geometry)),
+        JSON.stringify(geometry),
+      ).toBe(false);
+    }
+  });
+
   it('selects the globe land with a lightweight-first fallback', () => {
     const lightweightLand = landFc();
     const detailedLand = landFc();

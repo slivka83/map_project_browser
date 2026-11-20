@@ -6,25 +6,42 @@ import type { FeatureCollection, Geometry, Position } from 'geojson';
 export type GeoLine = Position[];
 
 function collectGeometry(geometry: Geometry | null, lines: GeoLine[]): void {
-  if (!geometry) return;
+  if (!geometry || typeof geometry !== 'object') return;
 
   switch (geometry.type) {
     case 'Polygon':
-      for (const ring of geometry.coordinates) lines.push(ring);
+      if (Array.isArray(geometry.coordinates)) {
+        for (const ring of geometry.coordinates) {
+          if (Array.isArray(ring)) lines.push(ring);
+        }
+      }
       break;
     case 'MultiPolygon':
-      for (const polygon of geometry.coordinates) {
-        for (const ring of polygon) lines.push(ring);
+      if (Array.isArray(geometry.coordinates)) {
+        for (const polygon of geometry.coordinates) {
+          if (!Array.isArray(polygon)) continue;
+          for (const ring of polygon) {
+            if (Array.isArray(ring)) lines.push(ring);
+          }
+        }
       }
       break;
     case 'LineString':
-      lines.push(geometry.coordinates);
+      if (Array.isArray(geometry.coordinates)) {
+        lines.push(geometry.coordinates);
+      }
       break;
     case 'MultiLineString':
-      for (const line of geometry.coordinates) lines.push(line);
+      if (Array.isArray(geometry.coordinates)) {
+        for (const line of geometry.coordinates) {
+          if (Array.isArray(line)) lines.push(line);
+        }
+      }
       break;
     case 'GeometryCollection':
-      for (const child of geometry.geometries) collectGeometry(child, lines);
+      if (Array.isArray(geometry.geometries)) {
+        for (const child of geometry.geometries) collectGeometry(child, lines);
+      }
       break;
     default:
       // Points carry no line work for the globe.
@@ -36,7 +53,10 @@ function isFiniteLine(line: GeoLine): boolean {
   return (
     line.length >= 2 &&
     line.every(
-      (point) => Number.isFinite(point[0]) && Number.isFinite(point[1]),
+      (point) =>
+        Array.isArray(point) &&
+        Number.isFinite(point[0]) &&
+        Number.isFinite(point[1]),
     )
   );
 }
@@ -77,11 +97,11 @@ function unwrapLongitudes(line: GeoLine): GeoLine {
 export function collectGeoLines(
   collection: FeatureCollection<Geometry | null> | null,
 ): GeoLine[] {
-  if (!collection) return [];
+  if (!collection || !Array.isArray(collection.features)) return [];
 
   const lines: GeoLine[] = [];
   for (const item of collection.features) {
-    collectGeometry(item.geometry, lines);
+    collectGeometry(item?.geometry ?? null, lines);
   }
   return lines.filter(isFiniteLine).map(unwrapLongitudes);
 }

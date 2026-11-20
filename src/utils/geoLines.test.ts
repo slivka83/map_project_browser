@@ -14,6 +14,12 @@ describe('collectGeoLines', () => {
     expect(collectGeoLines({ type: 'FeatureCollection', features: [] })).toEqual(
       [],
     );
+    expect(
+      collectGeoLines({
+        type: 'FeatureCollection',
+        features: null,
+      } as unknown as FeatureCollection),
+    ).toEqual([]);
   });
 
   it('extracts polygon rings and multipolygon rings', () => {
@@ -201,6 +207,44 @@ describe('collectGeoLines', () => {
       [
         [179, 0, 123],
         [181, 0, 456],
+      ],
+    ]);
+  });
+
+  it('ignores malformed nested coordinate arrays instead of throwing', () => {
+    const collection = {
+      type: 'FeatureCollection',
+      features: [
+        feature({
+          type: 'Polygon',
+          coordinates: [null],
+        } as unknown as Geometry),
+        feature({
+          type: 'MultiPolygon',
+          coordinates: [[null]],
+        } as unknown as Geometry),
+        feature({
+          type: 'MultiLineString',
+          coordinates: [null],
+        } as unknown as Geometry),
+        feature({
+          type: 'GeometryCollection',
+          geometries: [null],
+        } as unknown as Geometry),
+        feature({
+          type: 'LineString',
+          coordinates: [
+            [0, 0],
+            [1, 1],
+          ],
+        }),
+      ],
+    } as FeatureCollection<Geometry | null>;
+
+    expect(collectGeoLines(collection)).toEqual([
+      [
+        [0, 0],
+        [1, 1],
       ],
     ]);
   });

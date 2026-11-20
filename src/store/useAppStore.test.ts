@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   DEFAULT_DISTORTION,
+  DEFAULT_PHI_ORIGIN,
   defaultParamsForFamily,
   useAppStore,
   type DistortionModel,
@@ -70,14 +71,23 @@ describe('useAppStore', () => {
     expect(state.geoDataError).toBeNull();
   });
 
-  it('exports the family-default distortions', () => {
+  it('exports the family-default distortions and a meaningful conic parallel', () => {
     expect(DEFAULT_DISTORTION).toEqual({
       cylindrical: 'conformal',
       conic: 'equidistant',
       azimuthal: 'equalArea',
     });
+    expect(DEFAULT_PHI_ORIGIN).toEqual({
+      cylindrical: 0,
+      conic: 45,
+      azimuthal: 0,
+    });
     expect(defaultParamsForFamily('conic').distortion).toBe('equidistant');
     expect(defaultParamsForFamily('azimuthal').distortion).toBe('equalArea');
+    // φ₀ = 0 would immediately fall into the conic cylinder limit.
+    expect(defaultParamsForFamily('conic').phiOrigin).toBe(45);
+    expect(defaultParamsForFamily('cylindrical').phiOrigin).toBe(0);
+    expect(defaultParamsForFamily('azimuthal').phiOrigin).toBe(0);
   });
 
   it('changes numeric parameters via setParam', () => {
@@ -106,14 +116,18 @@ describe('useAppStore', () => {
     expect(useAppStore.getState().scaleFactor).toBe(1.1);
 
     // Non-finite input must leave the current value untouched, not reset it.
+    useAppStore.setState({ lambda0: 42, phiOrigin: -30 });
     useAppStore.getState().setParam('scaleFactor', Number.NaN);
     expect(useAppStore.getState().scaleFactor).toBe(1.1);
 
     useAppStore.getState().setParam('lambda0', Number.POSITIVE_INFINITY);
-    expect(useAppStore.getState().lambda0).toBe(-180);
+    expect(useAppStore.getState().lambda0).toBe(42);
 
     useAppStore.getState().setParam('lambda0', Number.NEGATIVE_INFINITY);
-    expect(useAppStore.getState().lambda0).toBe(-180);
+    expect(useAppStore.getState().lambda0).toBe(42);
+
+    useAppStore.getState().setParam('phiOrigin', Number.NaN);
+    expect(useAppStore.getState().phiOrigin).toBe(-30);
   });
 
   it('ignores unknown runtime parameter keys', () => {
@@ -196,6 +210,16 @@ describe('useAppStore', () => {
     expect(useAppStore.getState().detailedMap).toBe(false);
   });
 
+  it('ignores non-boolean overlay values at runtime', () => {
+    useAppStore.getState().setShowTissot('yes' as never);
+    useAppStore.getState().setShowBorders(1 as never);
+    useAppStore.getState().setDetailedMap(null as never);
+    const state = useAppStore.getState();
+    expect(state.showTissot).toBe(false);
+    expect(state.showBorders).toBe(false);
+    expect(state.detailedMap).toBe(false);
+  });
+
   it('setFamily resets params to the family defaults and preserves UI flags', () => {
     useAppStore.setState({
       showTissot: true,
@@ -205,18 +229,18 @@ describe('useAppStore', () => {
       phiOrigin: 45,
       scaleFactor: 1.1,
     });
-    const cases: [ProjectionFamily, DistortionModel][] = [
-      ['cylindrical', 'conformal'],
-      ['conic', 'equidistant'],
-      ['azimuthal', 'equalArea'],
+    const cases: [ProjectionFamily, DistortionModel, number][] = [
+      ['cylindrical', 'conformal', 0],
+      ['conic', 'equidistant', 45],
+      ['azimuthal', 'equalArea', 0],
     ];
-    for (const [family, distortion] of cases) {
+    for (const [family, distortion, phiOrigin] of cases) {
       useAppStore.getState().setFamily(family);
       const state = useAppStore.getState();
       expect(state.family).toBe(family);
       expect(state.distortion).toBe(distortion);
       expect(state.lambda0).toBe(0);
-      expect(state.phiOrigin).toBe(0);
+      expect(state.phiOrigin).toBe(phiOrigin);
       expect(state.scaleFactor).toBe(1);
     }
     expect(useAppStore.getState().showTissot).toBe(true);
@@ -238,7 +262,7 @@ describe('useAppStore', () => {
     expect(state.family).toBe('conic');
     expect(state.distortion).toBe('equidistant');
     expect(state.lambda0).toBe(0);
-    expect(state.phiOrigin).toBe(0);
+    expect(state.phiOrigin).toBe(45);
     expect(state.scaleFactor).toBe(1);
     expect(state.showTissot).toBe(true);
   });
@@ -337,5 +361,15 @@ describe('useAppStore', () => {
     await useAppStore.getState().loadGeoData();
     expect(useAppStore.getState().geoDataStatus).toBe('ready');
     expect(useAppStore.getState().geoDataError).toBeNull();
+  });
+
+  it('does not get stuck when the state says loading without an in-flight request', async () => {
+    useAppStore.setState({ geoDataStatus: 'loading' });
+    const fetchMock = vi.fn().mockResolvedValue(okResponse());
+    vi.stubGlobal('fetch', fetchMock);
+
+    await useAppStore.getState().loadGeoData();
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(useAppStore.getState().geoDataStatus).toBe('ready');
   });
 });

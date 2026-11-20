@@ -1,0 +1,55 @@
+import { Component, type ErrorInfo, type ReactNode } from 'react';
+import { NEON_BLUE } from '../constants/designTokens';
+
+interface Props {
+  children: ReactNode;
+}
+
+interface State {
+  error: Error | null;
+}
+
+/**
+ * Keeps a WebGL/Three.js failure from taking down the whole application.
+ * React Error Boundaries only catch render/lifecycle errors; that is exactly
+ * the class of failures a broken Canvas or a failed lazy chunk produces.
+ */
+export default class ErrorBoundary extends Component<Props, State> {
+  state: State = { error: null };
+
+  static getDerivedStateFromError(error: Error): State {
+    return { error };
+  }
+
+  componentDidCatch(error: Error, info: ErrorInfo): void {
+    console.error('3D scene failed', error, info.componentStack);
+  }
+
+  private reset = (): void => {
+    this.setState({ error: null });
+  };
+
+  render(): ReactNode {
+    if (this.state.error) {
+      return (
+        <div
+          role="alert"
+          data-testid="scene-error"
+          className="flex h-full flex-col items-center justify-center gap-2 px-4 text-center text-[12px] text-gray-400"
+        >
+          <span>Не удалось отобразить 3D-сцену.</span>
+          <button
+            type="button"
+            onClick={this.reset}
+            className="rounded border border-neon-blue/50 px-3 py-1 transition hover:bg-neon-blue/10"
+            style={{ color: NEON_BLUE }}
+          >
+            Повторить
+          </button>
+        </div>
+      );
+    }
+
+    return this.props.children;
+  }
+}

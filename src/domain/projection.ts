@@ -48,6 +48,16 @@ export const DEFAULT_DISTORTION: Record<ProjectionFamily, DistortionModel> = {
   azimuthal: 'equalArea',
 };
 
+// A conic projection with φ₀ = 0 is the cylinder limit (the apex is at
+// infinity), so selecting the conic family would show a cylinder until the
+// user dragged the latitude slider. A 45° standard parallel is the classic
+// teaching cone and keeps the family's default visually meaningful.
+export const DEFAULT_PHI_ORIGIN: Record<ProjectionFamily, number> = {
+  cylindrical: 0,
+  conic: 45,
+  azimuthal: 0,
+};
+
 export const NUMERIC_PARAM_RANGES: Record<NumericParam, NumericParamRange> = {
   lambda0: { min: -180, max: 180, step: 1 },
   // EPSG presets use half-degree latitudes (e.g. Lambert-93 at 46.5°), so the
@@ -105,7 +115,12 @@ export function normalizeProjectionParams(
     family,
     distortion,
     lambda0: normalizeNumericParam('lambda0', params.lambda0),
-    phiOrigin: normalizeNumericParam('phiOrigin', params.phiOrigin),
+    // A non-finite φ₀ falls back to the *family* default, not always 0: for a
+    // conic projection 0 is the cylinder limit, so a damaged value must not
+    // silently turn a requested cone into a cylinder.
+    phiOrigin: Number.isFinite(params.phiOrigin)
+      ? normalizeNumericParam('phiOrigin', params.phiOrigin)
+      : DEFAULT_PHI_ORIGIN[family],
     scaleFactor: normalizeNumericParam('scaleFactor', params.scaleFactor),
   };
 }
@@ -118,7 +133,7 @@ export function defaultParamsForFamily(
     family: safeFamily,
     distortion: DEFAULT_DISTORTION[safeFamily],
     lambda0: NUMERIC_PARAM_DEFAULTS.lambda0,
-    phiOrigin: NUMERIC_PARAM_DEFAULTS.phiOrigin,
+    phiOrigin: DEFAULT_PHI_ORIGIN[safeFamily],
     scaleFactor: NUMERIC_PARAM_DEFAULTS.scaleFactor,
   };
 }

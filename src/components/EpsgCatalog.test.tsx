@@ -25,6 +25,22 @@ describe('EpsgCatalog', () => {
     }
   });
 
+  it('moves focus into the dialog and restores it on unmount', () => {
+    const trigger = document.createElement('button');
+    document.body.append(trigger);
+    trigger.focus();
+
+    const { unmount } = render(
+      <EpsgCatalog onClose={vi.fn()} applyPreset={vi.fn()} />,
+    );
+    const dialog = screen.getByRole('dialog');
+    expect(dialog.contains(document.activeElement)).toBe(true);
+
+    unmount();
+    expect(document.activeElement).toBe(trigger);
+    trigger.remove();
+  });
+
   it('locks column widths via a five-column colgroup', () => {
     setup();
     const colgroup = screen.getByRole('table').querySelector('colgroup');

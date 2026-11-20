@@ -66,6 +66,27 @@ describe('Dropdown', () => {
     expect(onChange).toHaveBeenCalledWith('');
   });
 
+  it('closes when keyboard focus leaves the dropdown', () => {
+    const onClose = vi.fn();
+    render(
+      <div>
+        <Dropdown
+          value="a"
+          options={OPTIONS}
+          onChange={() => {}}
+          onClose={onClose}
+          initialOpen
+        />
+        <button type="button">outside</button>
+      </div>,
+    );
+    const outside = screen.getByRole('button', { name: 'outside' });
+    const option = screen.getAllByRole('button', { name: 'Альфа' })[1];
+    fireEvent.blur(option, { relatedTarget: outside });
+    expect(screen.queryByRole('button', { name: 'Бета' })).toBeNull();
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
   it('closes on outside click and invokes onClose', () => {
     const onClose = vi.fn();
     render(
@@ -84,6 +105,41 @@ describe('Dropdown', () => {
     fireEvent.mouseDown(screen.getByRole('button', { name: 'outside' }));
     expect(screen.queryByRole('button', { name: 'Бета' })).toBeNull();
     expect(onClose).toHaveBeenCalled();
+  });
+
+  it('opens with the keyboard and moves focus through the options', () => {
+    render(<Dropdown value="a" options={OPTIONS} onChange={() => {}} />);
+    const trigger = screen.getByRole('button', { name: 'Альфа' });
+
+    fireEvent.keyDown(trigger, { key: 'ArrowDown' });
+    const options = screen.getAllByRole('button', { name: 'Альфа' });
+    expect(options).toHaveLength(2);
+    expect(document.activeElement).toBe(options[1]);
+
+    fireEvent.keyDown(document.activeElement as Element, {
+      key: 'ArrowDown',
+    });
+    expect(document.activeElement).toBe(
+      screen.getByRole('button', { name: 'Бета' }),
+    );
+
+    fireEvent.keyDown(document.activeElement as Element, { key: 'Escape' });
+    expect(screen.queryByRole('button', { name: 'Бета' })).toBeNull();
+    expect(document.activeElement).toBe(trigger);
+  });
+
+  it('supports Home and End in the open menu', () => {
+    render(
+      <Dropdown value="a" options={OPTIONS} onChange={() => {}} initialOpen />,
+    );
+    const beta = screen.getByRole('button', { name: 'Бета' });
+
+    fireEvent.keyDown(beta, { key: 'End' });
+    expect(document.activeElement).toBe(beta);
+
+    const alpha = screen.getAllByRole('button', { name: 'Альфа' })[1];
+    fireEvent.keyDown(beta, { key: 'Home' });
+    expect(document.activeElement).toBe(alpha);
   });
 
   it('closes on Escape and invokes onClose', () => {

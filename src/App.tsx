@@ -1,9 +1,21 @@
-import { useEffect } from 'react';
+import { lazy, Suspense, useEffect } from 'react';
 import { useAppStore } from './store/useAppStore';
 import ControlPanel from './components/ControlPanel';
 import Map2D from './components/Map2D';
-import GlobeScene from './components/GlobeScene';
+import ErrorBoundary from './components/ErrorBoundary';
 import { NEON_DIVIDER, NEON_DIVIDER_GLOW } from './constants/designTokens';
+
+// Three.js + react-three-fiber are the heaviest part of the bundle and are not
+// needed for the first paint of the control panel and the 2D map.
+const GlobeScene = lazy(() => import('./components/GlobeScene'));
+
+function SceneLoading() {
+  return (
+    <div className="flex h-full items-center justify-center text-[12px] text-gray-400">
+      Загрузка 3D-сцены…
+    </div>
+  );
+}
 
 export default function App() {
   const loadGeoData = useAppStore((s) => s.loadGeoData);
@@ -23,7 +35,11 @@ export default function App() {
           style={{ background: NEON_DIVIDER, boxShadow: NEON_DIVIDER_GLOW }}
         />
         <div className="min-h-0 flex-1 pt-3">
-          <GlobeScene />
+          <ErrorBoundary>
+            <Suspense fallback={<SceneLoading />}>
+              <GlobeScene />
+            </Suspense>
+          </ErrorBoundary>
         </div>
         <div
           className="pointer-events-none absolute bottom-0 top-0"
