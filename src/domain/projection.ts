@@ -50,7 +50,9 @@ export const DEFAULT_DISTORTION: Record<ProjectionFamily, DistortionModel> = {
 
 export const NUMERIC_PARAM_RANGES: Record<NumericParam, NumericParamRange> = {
   lambda0: { min: -180, max: 180, step: 1 },
-  phiOrigin: { min: -90, max: 90, step: 1 },
+  // EPSG presets use half-degree latitudes (e.g. Lambert-93 at 46.5°), so the
+  // control must not snap them to whole degrees.
+  phiOrigin: { min: -90, max: 90, step: 0.5 },
   scaleFactor: { min: 0.9, max: 1.1, step: 0.01 },
 };
 

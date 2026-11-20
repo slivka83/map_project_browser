@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { EPSG_PRESETS } from './epsgPresets';
+import { NUMERIC_PARAM_RANGES } from '../domain/projection';
 import { getD3Projection } from '../utils/projection';
 
 describe('EPSG_PRESETS', () => {
@@ -33,6 +34,19 @@ describe('EPSG_PRESETS', () => {
       expect(phiOrigin).toBeLessThanOrEqual(90);
       expect(scaleFactor).toBeGreaterThanOrEqual(0.9);
       expect(scaleFactor).toBeLessThanOrEqual(1.1);
+    }
+  });
+
+  it('every preset lies on the UI slider steps', () => {
+    for (const entry of EPSG_PRESETS) {
+      for (const key of ['lambda0', 'phiOrigin', 'scaleFactor'] as const) {
+        const { min, step } = NUMERIC_PARAM_RANGES[key];
+        const steps = (entry.params[key] - min) / step;
+        expect(
+          Math.abs(steps - Math.round(steps)),
+          `${entry.code} ${key}=${entry.params[key]}`,
+        ).toBeLessThan(1e-9);
+      }
     }
   });
 
