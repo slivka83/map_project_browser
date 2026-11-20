@@ -19,6 +19,7 @@ import {
   CONIC_FIT_SPAN_DEG,
   FIT_MARGIN,
   MAP_SCALE,
+  RAY_LAT_MAX,
   VIEW_CENTER_X,
   VIEW_CENTER_Y,
   clamp,
@@ -153,6 +154,31 @@ export function fitLatitudeBand(params: ProjectionParams): LatitudeBand {
   return { minLat: -CLIP_LAT, maxLat: CLIP_LAT };
 }
 
+/**
+ * Latitude range of the central-meridian ray fan. It must be the intersection
+ * of the same region the map is fitted to (a latitude band or a spherical cap)
+ * with the pole-free ray range. Rays outside the fitted region would point at
+ * a part of the surface the 2D map does not show, so the fan would no longer
+ * explain the visible map.
+ */
+export function rayLatitudeRange(params: ProjectionParams): LatitudeBand {
+  const normalized = normalizeProjectionParams(params);
+  const range =
+    normalized.family === 'azimuthal'
+      ? {
+          minLat: normalized.phiOrigin - AZIMUTHAL_FIT_CAP_DEG,
+          maxLat: normalized.phiOrigin + AZIMUTHAL_FIT_CAP_DEG,
+        }
+      : fitLatitudeBand(normalized);
+
+  const minLat = Math.max(-RAY_LAT_MAX, range.minLat);
+  const maxLat = Math.min(RAY_LAT_MAX, range.maxLat);
+  if (!(minLat < maxLat)) {
+    return { minLat: -RAY_LAT_MAX, maxLat: RAY_LAT_MAX };
+  }
+  return { minLat, maxLat };
+}
+
 function makeLatitudeBand({ minLat, maxLat }: LatitudeBand): Polygon {
   const top: [number, number][] = [];
   const bottom: [number, number][] = [];
@@ -191,7 +217,8 @@ export function makeFitTarget(params: ProjectionParams): Polygon {
   return makeLatitudeBand(fitLatitudeBand(normalized));
 }
 
-function angularDistanceDeg(
+/** Great-circle angular distance between two geographic points, in degrees. */
+export function angularDistanceDeg(
   lon1: number,
   lat1: number,
   lon2: number,

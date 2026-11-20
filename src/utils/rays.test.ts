@@ -5,9 +5,10 @@ import {
   RAY_COUNT,
   RAY_LAT_MAX,
   degToRad,
+  radToDeg,
 } from '../constants/geometry';
 import { computeAuxSurfaceParams } from './auxSurface';
-import { getD3Projection } from './projection';
+import { getD3Projection, rayLatitudeRange } from './projection';
 import { computeCentralMeridianRays } from './rays';
 import { lonLatToVec3, type Vec3 } from './sphereGeometry';
 import type { ProjectionParams } from '../domain/projection';
@@ -38,6 +39,43 @@ describe('computeCentralMeridianRays', () => {
       (Math.asin(rays[rays.length - 1][0][1] / RADIUS) * 180) / Math.PI;
     closeTo(firstLat, -RAY_LAT_MAX, 1e-9);
     closeTo(lastLat, RAY_LAT_MAX, 1e-9);
+  });
+
+  it('keeps the fan inside the fitted conic band', () => {
+    const params: ProjectionParams = {
+      ...base,
+      family: 'conic',
+      phiOrigin: 45,
+    };
+    const range = rayLatitudeRange(params);
+    const rays = computeCentralMeridianRays(params);
+    for (const [start] of rays) {
+      const lat = radToDeg(Math.asin(start[1] / RADIUS));
+      expect(lat).toBeGreaterThanOrEqual(range.minLat - 1e-9);
+      expect(lat).toBeLessThanOrEqual(range.maxLat + 1e-9);
+    }
+    const firstLat = radToDeg(Math.asin(rays[0][0][1] / RADIUS));
+    const lastLat = radToDeg(
+      Math.asin(rays[rays.length - 1][0][1] / RADIUS),
+    );
+    closeTo(firstLat, range.minLat, 1e-9);
+    closeTo(lastLat, range.maxLat, 1e-9);
+  });
+
+  it('keeps the fan inside the fitted azimuthal cap', () => {
+    const params: ProjectionParams = {
+      ...base,
+      family: 'azimuthal',
+      phiOrigin: 90,
+    };
+    const range = rayLatitudeRange(params);
+    expect(range).toEqual({ minLat: -10, maxLat: 85 });
+    const rays = computeCentralMeridianRays(params);
+    for (const [start] of rays) {
+      const lat = radToDeg(Math.asin(start[1] / RADIUS));
+      expect(lat).toBeGreaterThanOrEqual(range.minLat - 1e-9);
+      expect(lat).toBeLessThanOrEqual(range.maxLat + 1e-9);
+    }
   });
 
   it('keeps cylindrical ray endpoints on the cylinder', () => {
@@ -157,8 +195,8 @@ describe('computeCentralMeridianRays', () => {
     const wpp = RADIUS / MAP_SCALE;
     const rays = computeCentralMeridianRays(params);
 
-    rays.forEach(([, end], index) => {
-      const lat = -RAY_LAT_MAX + (index * 2 * RAY_LAT_MAX) / (RAY_COUNT - 1);
+    rays.forEach(([start, end]) => {
+      const lat = radToDeg(Math.asin(start[1] / RADIUS));
       const projected = projection([0, lat]) as [number, number];
       const mapDistance = Math.abs(projected[1] - center[1]) * wpp;
       const axialDistance = Math.abs(end[1] - surface.tangentY);
@@ -347,13 +385,20 @@ describe('computeCentralMeridianRays', () => {
   });
 
   it('starts rays on the globe surface, not on a light source', () => {
-    const rays = computeCentralMeridianRays({ ...base, family: 'conic', phiOrigin: 45 });
+    const params = { ...base, family: 'conic' as const, phiOrigin: 45 };
+    const rays = computeCentralMeridianRays(params);
     for (const [start] of rays) {
       closeTo(Math.hypot(start[0], start[1], start[2]), RADIUS, 1e-9);
     }
-    // The first/last rays still use the unshifted globe latitude.
-    const lon = 0;
-    const first = lonLatToVec3(lon, -RAY_LAT_MAX, RADIUS);
-    for (let i = 0; i < 3; i++) closeTo(rays[0][0][i], first[i], 1e-9);
+    // The fan is limited to the fitted conic band, and its endpoints still
+    // use the true globe latitudes (not a shifted light-source position).
+    const range = rayLatitudeRange(params);
+    expect(range.minLat).toBeGreaterThan(-RAY_LAT_MAX);
+    const first = lonLatToVec3(0, range.minLat, RADIUS);
+    const last = lonLatToVec3(0, range.maxLat, RADIUS);
+    for (let i = 0; i < 3; i++) {
+      closeTo(rays[0][0][i], first[i], 1e-9);
+      closeTo(rays[rays.length - 1][0][i], last[i], 1e-9);
+    }
   });
 });

@@ -17,7 +17,11 @@ import {
   normalizeProjectionParams,
   type ProjectionParams,
 } from '../domain/projection';
-import { getD3Projection, isInsideFitTarget } from './projection';
+import {
+  fitLatitudeBand,
+  getD3Projection,
+  isInsideFitTarget,
+} from './projection';
 
 const SAMPLE_STEP_DEG = 5;
 const SAMPLE_HALF_SIZE_DEG = 0.1;
@@ -108,6 +112,39 @@ function isNearProjectionSeam(
 }
 
 /**
+ * A sample cell must lie completely inside the fitted region. Checking only
+ * its centre would include a 0.1° strip beyond the ±85° band or beyond the
+ * azimuthal cap, contradicting the “same region as the map” definition.
+ */
+export function isCellInsideFitTarget(
+  params: ProjectionParams,
+  lon: number,
+  lat: number,
+  halfSize: number,
+): boolean {
+  if (params.family === 'azimuthal') {
+    for (const dLon of [-halfSize, halfSize]) {
+      for (const dLat of [-halfSize, halfSize]) {
+        if (!isInsideFitTarget(params, lon + dLon, lat + dLat)) {
+          return false;
+        }
+      }
+    }
+    return true;
+  }
+
+  const band = fitLatitudeBand(params);
+  const tolerance = 1e-9;
+  return (
+    // Keep calling isInsideFitTarget for the band families too: it is the
+    // documented predicate, and tests replace it to simulate an empty sample.
+    isInsideFitTarget(params, lon, lat) &&
+    lat - halfSize >= band.minLat - tolerance &&
+    lat + halfSize <= band.maxLat + tolerance
+  );
+}
+
+/**
  * Area-weighted mean absolute areal distortion (in percent) over the region the
  * map is fitted to.
  *
@@ -147,7 +184,16 @@ export function computeAreaDistortion(
       ) {
         continue;
       }
-      if (!isInsideFitTarget(normalized, lon, lat)) continue;
+      if (
+        !isCellInsideFitTarget(
+          normalized,
+          lon,
+          lat,
+          SAMPLE_HALF_SIZE_DEG,
+        )
+      ) {
+        continue;
+      }
 
       const scale = measureLocalAreaScale(
         projection,

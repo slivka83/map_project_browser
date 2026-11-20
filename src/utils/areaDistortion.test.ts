@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   computeAreaDistortion,
+  isCellInsideFitTarget,
   measureLocalAreaScale,
 } from './areaDistortion';
 import { getD3Projection } from './projection';
@@ -32,6 +33,34 @@ const metric = (params: ProjectionParams): number => {
   expect(value).not.toBeNull();
   return value as number;
 };
+
+describe('isCellInsideFitTarget', () => {
+  it('requires the whole cell to be inside a cylindrical band', () => {
+    expect(isCellInsideFitTarget(makeParams(), 0, 85, 0.1)).toBe(false);
+    expect(isCellInsideFitTarget(makeParams(), 0, 84.8, 0.1)).toBe(true);
+    expect(isCellInsideFitTarget(makeParams(), 0, -85, 0.1)).toBe(false);
+    expect(isCellInsideFitTarget(makeParams(), 0, -84.8, 0.1)).toBe(true);
+  });
+
+  it('uses the signed conic fit band', () => {
+    const params = makeParams({ family: 'conic', phiOrigin: 45 });
+    expect(isCellInsideFitTarget(params, 0, -30, 0.1)).toBe(false);
+    expect(isCellInsideFitTarget(params, 0, -29.8, 0.1)).toBe(true);
+    expect(isCellInsideFitTarget(params, 0, 84.8, 0.1)).toBe(true);
+    expect(isCellInsideFitTarget(params, 0, 85, 0.1)).toBe(false);
+  });
+
+  it('checks all four corners of the azimuthal cap', () => {
+    const params = makeParams({
+      family: 'azimuthal',
+      distortion: 'equalArea',
+      phiOrigin: 0,
+    });
+    expect(isCellInsideFitTarget(params, 0, 0, 0.1)).toBe(true);
+    expect(isCellInsideFitTarget(params, 99.8, 0, 0.1)).toBe(true);
+    expect(isCellInsideFitTarget(params, 100, 0, 0.1)).toBe(false);
+  });
+});
 
 describe('computeAreaDistortion', () => {
   it('normalizes every projection to the same reference area scale', () => {

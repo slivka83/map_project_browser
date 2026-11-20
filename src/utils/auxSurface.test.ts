@@ -232,7 +232,7 @@ describe('computeAuxGraticule', () => {
     ).toBe(true);
   });
 
-  it('keeps the cone graticule on the cone and uses the cone constant for azimuth', () => {
+  it('keeps the full cone graticule on the cone and uses physical longitude for azimuth', () => {
     const params = makeParams({
       family: 'conic',
       distortion: 'equidistant',
@@ -269,15 +269,16 @@ describe('computeAuxGraticule', () => {
       for (const point of line) closeTo(point[1], y, 1e-6);
     }
 
-    // The map occupies a sector of 2π·sin(45°), not a full 360° cone.
-    const n = Math.sin(degToRad(45));
+    // The flat map is a sector, but the rolled cone is complete: when the
+    // sector edges are glued at the antimeridian, a parallel is a full circle.
     const span = unwrappedSpan(parallels[0].map(azimuth));
-    closeTo(span, 2 * Math.PI * n, 1e-6);
+    closeTo(span, 2 * Math.PI, 1e-6);
 
-    // Meridian azimuths are compressed by the cone constant.
+    // Meridian azimuths are physical longitudes; the cone constant only
+    // compresses the flat sector, it does not compress the cone itself.
     const meridianAngles = meridians.map((line) => azimuth(line[0]));
     const expected = [-180, -150, -120, -90, -60, -30, 0, 30, 60, 90, 120, 150, 180]
-      .map((offset) => degToRad(30) + n * degToRad(offset));
+      .map((offset) => degToRad(30) + degToRad(offset));
     for (const angle of expected) {
       expect(
         meridianAngles.some(
@@ -372,7 +373,7 @@ describe('computeAuxGraticule', () => {
     expect(fallback.parallels.length).toBe(dense.parallels.length);
   });
 
-  it('uses the same signed cone sector for a southern cone', () => {
+  it('keeps a southern cone on the full physical cone', () => {
     const params = makeParams({
       family: 'conic',
       distortion: 'conformal',
@@ -383,7 +384,7 @@ describe('computeAuxGraticule', () => {
     if (surface.kind !== 'cone') throw new Error('expected cone');
     const { parallels } = computeAuxGraticule(params);
     const span = unwrappedSpan(parallels[0].map(azimuth));
-    closeTo(span, 2 * Math.PI * Math.sin(degToRad(45)), 1e-6);
+    closeTo(span, 2 * Math.PI, 1e-6);
     for (const point of parallels[0]) {
       expect(point[1]).toBeLessThan(Math.abs(surface.apexY));
     }
@@ -433,16 +434,12 @@ describe('computeAuxSphereIntersections', () => {
     }
   });
 
-  it('draws only the cone sector of the intersection ring', () => {
+  it('draws full intersection circles on the physical cone', () => {
     for (const parallel of [10, 30, 45, 85, -10, -45, -85]) {
       const rings = computeAuxSphereIntersections('conic', 30, parallel, 1);
       expect(rings, `parallel ${parallel}`).toHaveLength(1);
       const span = unwrappedSpan(rings[0].map(azimuth));
-      closeTo(
-        span,
-        2 * Math.PI * Math.sin(degToRad(Math.abs(parallel))),
-        1e-6,
-      );
+      closeTo(span, 2 * Math.PI, 1e-6);
     }
   });
 

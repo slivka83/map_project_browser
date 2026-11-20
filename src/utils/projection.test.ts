@@ -6,6 +6,7 @@ import {
   getD3Projection,
   isInsideFitTarget,
   makeFitTarget,
+  rayLatitudeRange,
 } from './projection';
 import type {
   DistortionModel,
@@ -368,6 +369,45 @@ describe('fitLatitudeBand', () => {
     expect(
       fitLatitudeBand(makeParams({ family: 'conic', phiOrigin: 5 })),
     ).toEqual({ minLat: -85, maxLat: 85 });
+  });
+});
+
+describe('rayLatitudeRange', () => {
+  it('uses the clipped band for cylindrical projections', () => {
+    expect(rayLatitudeRange(makeParams())).toEqual({
+      minLat: -85,
+      maxLat: 85,
+    });
+  });
+
+  it('uses the fitted conic band and its cylinder limit', () => {
+    expect(
+      rayLatitudeRange(makeParams({ family: 'conic', phiOrigin: 45 })),
+    ).toEqual({ minLat: -30, maxLat: 85 });
+    expect(
+      rayLatitudeRange(makeParams({ family: 'conic', phiOrigin: -45 })),
+    ).toEqual({ minLat: -85, maxLat: 30 });
+    expect(
+      rayLatitudeRange(makeParams({ family: 'conic', phiOrigin: 85 })),
+    ).toEqual({ minLat: 10, maxLat: 85 });
+    expect(
+      rayLatitudeRange(makeParams({ family: 'conic', phiOrigin: 5 })),
+    ).toEqual({ minLat: -85, maxLat: 85 });
+  });
+
+  it('intersects the azimuthal cap with the pole-free range', () => {
+    expect(
+      rayLatitudeRange(makeParams({ family: 'azimuthal', phiOrigin: 25 })),
+    ).toEqual({ minLat: -75, maxLat: 85 });
+    expect(
+      rayLatitudeRange(makeParams({ family: 'azimuthal', phiOrigin: -25 })),
+    ).toEqual({ minLat: -85, maxLat: 75 });
+    expect(
+      rayLatitudeRange(makeParams({ family: 'azimuthal', phiOrigin: 90 })),
+    ).toEqual({ minLat: -10, maxLat: 85 });
+    expect(
+      rayLatitudeRange(makeParams({ family: 'azimuthal', phiOrigin: -90 })),
+    ).toEqual({ minLat: -85, maxLat: 10 });
   });
 });
 

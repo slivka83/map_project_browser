@@ -11,6 +11,7 @@ import {
   makeFitTarget,
 } from '../utils/projection';
 import { computeAreaDistortion } from '../utils/areaDistortion';
+import { buildGraticule } from '../utils/graticule';
 import { computeTissotCircles } from '../utils/tissot';
 import { useElementSize } from '../hooks/useElementSize';
 import {
@@ -143,7 +144,8 @@ export default function Map2D() {
     const generator = d3Geo.geoPath().projection(projection);
     return {
       pathGenerator: generator,
-      graticulePath: generator(d3Geo.geoGraticule10()) ?? '',
+      graticulePath:
+        generator(buildGraticule(mapParams.lambda0)) ?? '',
     };
   }, [mapParams, width, height]);
 
@@ -196,12 +198,6 @@ export default function Map2D() {
           data-map="true"
           style={{ display: 'block' }}
         >
-          <path
-            d={graticulePath}
-            fill="none"
-            stroke={GRATICULE}
-            strokeWidth={0.5}
-          />
           {landPaths.map((d, index) => (
             <path
               key={`land-${index}`}
@@ -211,6 +207,15 @@ export default function Map2D() {
               strokeWidth={1}
             />
           ))}
+          {/* Graticule above the land fill but below the borders/Tissot, so it
+              stays visible over continents instead of being hidden by the
+              opaque land background. */}
+          <path
+            d={graticulePath}
+            fill="none"
+            stroke={GRATICULE}
+            strokeWidth={0.5}
+          />
           {borderPaths.map((d, index) => (
             <path
               key={`border-${index}`}
