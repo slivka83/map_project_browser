@@ -91,11 +91,11 @@ describe('EpsgCatalog', () => {
     expect(applyPreset).toHaveBeenCalledTimes(1);
   });
 
-  it('marks two-parallel presets as approximations', () => {
+  it('marks presets with unmodelled parameters as approximations', () => {
     setup();
     expect(
       screen.getAllByTitle(
-        'Аппроксимация: в исходной проекции две стандартные параллели',
+        'Аппроксимация: параметры исходной проекции заменены ближайшей поддерживаемой моделью',
       ).length,
     ).toBeGreaterThan(0);
   });

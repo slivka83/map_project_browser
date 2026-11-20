@@ -1,6 +1,6 @@
 // Shared numeric constants and small pure helpers for the projection maths.
 // Single source of truth so magic numbers never drift between the 2D map
-// (projectionMapper) and the 3D scene (auxSurfaceGeometry / Globe / Rays).
+// (utils/projection + areaDistortion) and the 3D scene (auxSurface / rays).
 
 // ---- 2D pixel space -------------------------------------------------------
 // The 2D projection is built with a fixed `scale(MAP_SCALE)` and translated to
@@ -22,8 +22,10 @@ export const CLIP_LAT = 85;
 // would collapse the visible map to a tiny strip.
 export const CONIC_FIT_SPAN_DEG = 75;
 
-// Azimuthal conformal (stereographic) maps the antipode to infinity. Fit a
-// spherical cap instead of the whole sphere so the map stays usable.
+// Azimuthal maps are fitted to a spherical cap around the tangent point. A
+// stereographic map is infinite at the antipode; using the same finite cap for
+// all azimuthal models keeps the visible region consistent when the distortion
+// model changes.
 export const AZIMUTHAL_FIT_CAP_DEG = 100;
 
 // ---- 3D world -------------------------------------------------------------

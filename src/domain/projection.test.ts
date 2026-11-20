@@ -1,0 +1,93 @@
+import { describe, expect, it } from 'vitest';
+import {
+  DEFAULT_DISTORTION,
+  defaultParamsForFamily,
+  isDistortionModel,
+  isProjectionFamily,
+  mergeProjectionParams,
+  normalizeNumericParam,
+  normalizeProjectionParams,
+} from './projection';
+
+describe('projection domain', () => {
+  it('provides family defaults', () => {
+    expect(defaultParamsForFamily('cylindrical')).toEqual({
+      family: 'cylindrical',
+      distortion: 'conformal',
+      lambda0: 0,
+      phiOrigin: 0,
+      scaleFactor: 1,
+    });
+    expect(defaultParamsForFamily('conic').distortion).toBe('equidistant');
+    expect(defaultParamsForFamily('azimuthal').distortion).toBe('equalArea');
+    expect(DEFAULT_DISTORTION).toEqual({
+      cylindrical: 'conformal',
+      conic: 'equidistant',
+      azimuthal: 'equalArea',
+    });
+  });
+
+  it('clamps numeric parameters to the documented ranges', () => {
+    expect(normalizeNumericParam('lambda0', 200)).toBe(180);
+    expect(normalizeNumericParam('lambda0', -200)).toBe(-180);
+    expect(normalizeNumericParam('phiOrigin', 100)).toBe(90);
+    expect(normalizeNumericParam('scaleFactor', 0.5)).toBe(0.9);
+    expect(normalizeNumericParam('scaleFactor', 2)).toBe(1.1);
+    expect(normalizeNumericParam('scaleFactor', 1.05)).toBe(1.05);
+  });
+
+  it('replaces non-finite numeric values with defaults', () => {
+    expect(normalizeNumericParam('lambda0', Number.NaN)).toBe(0);
+    expect(normalizeNumericParam('phiOrigin', Number.POSITIVE_INFINITY)).toBe(0);
+    expect(normalizeNumericParam('scaleFactor', Number.NEGATIVE_INFINITY)).toBe(1);
+  });
+
+  it('normalizes a full parameter set', () => {
+    expect(
+      normalizeProjectionParams({
+        family: 'conic',
+        distortion: 'equalArea',
+        lambda0: 300,
+        phiOrigin: -100,
+        scaleFactor: 2,
+      }),
+    ).toEqual({
+      family: 'conic',
+      distortion: 'equalArea',
+      lambda0: 180,
+      phiOrigin: -90,
+      scaleFactor: 1.1,
+    });
+  });
+
+  it('falls back to safe family/distortion values at runtime', () => {
+    const params = normalizeProjectionParams({
+      family: 'unknown' as never,
+      distortion: 'unknown' as never,
+      lambda0: 0,
+      phiOrigin: 0,
+      scaleFactor: 1,
+    });
+    expect(params.family).toBe('cylindrical');
+    expect(params.distortion).toBe('conformal');
+  });
+
+  it('merges a partial preset and clamps it', () => {
+    const base = defaultParamsForFamily('conic');
+    expect(mergeProjectionParams(base, { lambda0: 200 })).toEqual({
+      ...base,
+      lambda0: 180,
+    });
+    expect(mergeProjectionParams(base, { scaleFactor: 0.5 })).toEqual({
+      ...base,
+      scaleFactor: 0.9,
+    });
+  });
+
+  it('recognizes valid families and distortions', () => {
+    expect(isProjectionFamily('cylindrical')).toBe(true);
+    expect(isProjectionFamily('other')).toBe(false);
+    expect(isDistortionModel('equalArea')).toBe(true);
+    expect(isDistortionModel('other')).toBe(false);
+  });
+});

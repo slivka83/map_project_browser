@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { EPSG_PRESETS } from './epsgPresets';
-import { getD3Projection } from '../utils/projectionMapper';
+import { getD3Projection } from '../utils/projection';
 
 describe('EPSG_PRESETS', () => {
   it('is a non-empty, unique-coded list of real authority codes', () => {
@@ -46,9 +46,21 @@ describe('EPSG_PRESETS', () => {
     }
   });
 
-  it('flags the two-parallel approximations explicitly', () => {
+  it('flags two-parallel and polar-standard-parallel approximations', () => {
     const approximate = EPSG_PRESETS.filter((entry) => entry.approx);
     expect(approximate.length).toBeGreaterThan(0);
-    expect(approximate.every((entry) => entry.params.family === 'conic' || entry.code === 'EPSG:3413')).toBe(true);
+
+    // The three polar stereographic CRS use a standard parallel away from the
+    // pole and are therefore approximations in this tangent-plane simulator.
+    for (const code of ['EPSG:3031', 'EPSG:3995', 'EPSG:3413']) {
+      expect(EPSG_PRESETS.find((entry) => entry.code === code)?.approx).toBe(true);
+    }
+    expect(
+      approximate.every(
+        (entry) =>
+          entry.params.family === 'conic' ||
+          entry.params.family === 'azimuthal',
+      ),
+    ).toBe(true);
   });
 });

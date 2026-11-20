@@ -1,0 +1,305 @@
+import { describe, it, expect } from 'vitest';
+import {
+  MAP_SCALE,
+  RADIUS,
+  RAY_COUNT,
+  RAY_LAT_MAX,
+  degToRad,
+} from '../constants/geometry';
+import { computeAuxSurfaceParams } from './auxSurface';
+import { getD3Projection } from './projection';
+import { computeCentralMeridianRays } from './rays';
+import { lonLatToVec3, type Vec3 } from './sphereGeometry';
+import type { ProjectionParams } from '../domain/projection';
+
+const base: ProjectionParams = {
+  family: 'cylindrical',
+  distortion: 'equalArea',
+  lambda0: 0,
+  phiOrigin: 0,
+  scaleFactor: 1,
+};
+
+const closeTo = (a: number, b: number, eps = 1e-6) =>
+  expect(Math.abs(a - b)).toBeLessThan(eps);
+
+const dot = (a: Vec3, b: Vec3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const radiusFromY = (point: Vec3) => Math.hypot(point[0], point[2]);
+
+describe('computeCentralMeridianRays', () => {
+  it('returns RAY_COUNT segments, each starting on the globe surface', () => {
+    const rays = computeCentralMeridianRays(base);
+    expect(rays).toHaveLength(RAY_COUNT);
+    for (const [start] of rays) {
+      closeTo(Math.hypot(start[0], start[1], start[2]), RADIUS, 1e-9);
+    }
+    const firstLat = (Math.asin(rays[0][0][1] / RADIUS) * 180) / Math.PI;
+    const lastLat =
+      (Math.asin(rays[rays.length - 1][0][1] / RADIUS) * 180) / Math.PI;
+    closeTo(firstLat, -RAY_LAT_MAX, 1e-9);
+    closeTo(lastLat, RAY_LAT_MAX, 1e-9);
+  });
+
+  it('keeps cylindrical ray endpoints on the cylinder', () => {
+    const scaleFactor = 0.9;
+    const surface = computeAuxSurfaceParams('cylindrical', 0, 0, scaleFactor);
+    if (surface.kind !== 'cylinder') throw new Error('expected cylinder');
+    const rays = computeCentralMeridianRays({ ...base, scaleFactor });
+    for (const [, end] of rays) {
+      closeTo(radiusFromY(end), surface.radius, 1e-9);
+      expect(Math.abs(end[1])).toBeLessThanOrEqual(
+        surface.height / 2 + 1e-9,
+      );
+    }
+  });
+
+  it('keeps azimuthal ray endpoints in the tangent plane and inside its size', () => {
+    const lambda0 = 15;
+    const phiOrigin = 25;
+    const surface = computeAuxSurfaceParams(
+      'azimuthal',
+      lambda0,
+      phiOrigin,
+      1,
+    );
+    if (surface.kind !== 'plane') throw new Error('expected plane');
+    const rays = computeCentralMeridianRays({
+      ...base,
+      family: 'azimuthal',
+      lambda0,
+      phiOrigin,
+    });
+    for (const [, end] of rays) {
+      closeTo(dot(end, surface.normal), RADIUS, 1e-6);
+      const delta: Vec3 = [
+        end[0] - surface.center[0],
+        end[1] - surface.center[1],
+        end[2] - surface.center[2],
+      ];
+      expect(Math.hypot(delta[0], delta[1], delta[2])).toBeLessThanOrEqual(
+        surface.size / 2 + 1e-6,
+      );
+    }
+  });
+
+  it('normalizes the stereographic ray scale to the tangent plane', () => {
+    const params: ProjectionParams = {
+      ...base,
+      family: 'azimuthal',
+      distortion: 'conformal',
+      phiOrigin: 30,
+    };
+    const surface = computeAuxSurfaceParams('azimuthal', 0, 30, 1);
+    if (surface.kind !== 'plane') throw new Error('expected plane');
+    const rays = computeCentralMeridianRays(params);
+    const projection = getD3Projection(params);
+    const center = projection([0, 30]) as [number, number];
+    const wpp = RADIUS / MAP_SCALE;
+
+    for (const [start, end] of rays) {
+      const lat = (Math.asin(start[1] / RADIUS) * 180) / Math.PI;
+      const projected = projection([0, lat]) as [number, number];
+      const delta: Vec3 = [
+        end[0] - surface.center[0],
+        end[1] - surface.center[1],
+        end[2] - surface.center[2],
+      ];
+      const expected = Math.min(
+        Math.abs(projected[1] - center[1]) * wpp,
+        surface.size / 2,
+      );
+      closeTo(Math.hypot(delta[0], delta[1], delta[2]), expected, 1e-6);
+    }
+  });
+
+  it('keeps conic ray endpoints on the cone', () => {
+    const phiOrigin = 40;
+    const surface = computeAuxSurfaceParams('conic', 0, phiOrigin, 1);
+    if (surface.kind !== 'cone') throw new Error('expected cone');
+    const rays = computeCentralMeridianRays({
+      ...base,
+      family: 'conic',
+      phiOrigin,
+    });
+    for (const [, end] of rays) {
+      const expectedRadius =
+        Math.abs(surface.apexY - end[1]) * Math.tan(degToRad(phiOrigin));
+      closeTo(radiusFromY(end), expectedRadius, 1e-6);
+      expect(end[1]).toBeGreaterThanOrEqual(
+        Math.min(surface.apexY, surface.baseY) - 1e-9,
+      );
+      expect(end[1]).toBeLessThanOrEqual(
+        Math.max(surface.apexY, surface.baseY) + 1e-9,
+      );
+    }
+  });
+
+  it('maps conic projection distance to slant distance along the generator', () => {
+    const phiOrigin = 40;
+    const params: ProjectionParams = {
+      ...base,
+      family: 'conic',
+      distortion: 'equidistant',
+      phiOrigin,
+    };
+    const surface = computeAuxSurfaceParams('conic', 0, phiOrigin, 1);
+    if (surface.kind !== 'cone') throw new Error('expected cone');
+
+    const projection = getD3Projection(params);
+    const center = projection([0, phiOrigin]) as [number, number];
+    const wpp = RADIUS / MAP_SCALE;
+    const rays = computeCentralMeridianRays(params);
+
+    rays.forEach(([, end], index) => {
+      const lat = -RAY_LAT_MAX + (index * 2 * RAY_LAT_MAX) / (RAY_COUNT - 1);
+      const projected = projection([0, lat]) as [number, number];
+      const mapDistance = Math.abs(projected[1] - center[1]) * wpp;
+      const axialDistance = Math.abs(end[1] - surface.tangentY);
+      const towardsBase = projected[1] >= center[1];
+      const maxAxial = towardsBase
+        ? Math.abs(surface.tangentY - surface.baseY)
+        : Math.abs(surface.apexY - surface.tangentY);
+      closeTo(
+        axialDistance,
+        Math.min(
+          mapDistance * Math.cos(surface.standardParallelRad),
+          maxAxial,
+        ),
+        1e-6,
+      );
+    });
+  });
+
+  it('keeps southern conic ray endpoints on the southern cone', () => {
+    const phiOrigin = -40;
+    const surface = computeAuxSurfaceParams('conic', 0, phiOrigin, 1);
+    if (surface.kind !== 'cone') throw new Error('expected cone');
+    expect(surface.sign).toBe(-1);
+    const rays = computeCentralMeridianRays({
+      ...base,
+      family: 'conic',
+      phiOrigin,
+    });
+    for (const [, end] of rays) {
+      closeTo(
+        radiusFromY(end),
+        Math.abs(surface.apexY - end[1]) * Math.tan(degToRad(40)),
+        1e-6,
+      );
+    }
+  });
+
+  it('handles a single requested ray and a custom count', () => {
+    const single = computeCentralMeridianRays({ ...base, rayCount: 1 });
+    expect(single).toHaveLength(1);
+    closeTo(single[0][0][1], 0, 1e-9);
+
+    const seven = computeCentralMeridianRays({ ...base, rayCount: 7 });
+    expect(seven).toHaveLength(7);
+
+    const fallback = computeCentralMeridianRays({
+      ...base,
+      rayCount: Number.POSITIVE_INFINITY,
+    });
+    expect(fallback).toHaveLength(RAY_COUNT);
+  });
+
+  it('clamps Mercator ray heights to the finite cylinder', () => {
+    const surface = computeAuxSurfaceParams('cylindrical', 0, 0, 1);
+    if (surface.kind !== 'cylinder') throw new Error('expected cylinder');
+    const rays = computeCentralMeridianRays({
+      ...base,
+      distortion: 'conformal',
+      phiOrigin: 0,
+    });
+    for (const [, end] of rays) {
+      expect(Math.abs(end[1])).toBeLessThanOrEqual(
+        surface.height / 2 + 1e-9,
+      );
+    }
+  });
+
+  it('follows lambda0 and the world convention', () => {
+    const rays = computeCentralMeridianRays({ ...base, lambda0: 90 });
+    for (const [start, end] of rays) {
+      closeTo(Math.atan2(start[0], start[2]), Math.PI / 2, 1e-9);
+      closeTo(Math.atan2(end[0], end[2]), Math.PI / 2, 1e-9);
+      expect(start[0]).toBeGreaterThan(0);
+    }
+  });
+
+  it('uses the requested world radius for the fan', () => {
+    const rays = computeCentralMeridianRays({ ...base, radius: 2.5 });
+    for (const [start] of rays) {
+      closeTo(Math.hypot(start[0], start[1], start[2]), 2.5, 1e-9);
+    }
+  });
+
+  it('keeps every endpoint finite for all family × distortion combinations', () => {
+    const families = ['cylindrical', 'conic', 'azimuthal'] as const;
+    const distortions = ['conformal', 'equalArea', 'equidistant'] as const;
+    for (const family of families) {
+      for (const distortion of distortions) {
+        const phiOrigin = family === 'conic' ? 45 : family === 'azimuthal' ? 30 : 30;
+        const rays = computeCentralMeridianRays({
+          ...base,
+          family,
+          distortion,
+          phiOrigin,
+        });
+        for (const [start, end] of rays) {
+          for (const point of [start, end]) {
+            for (const value of point) expect(Number.isFinite(value)).toBe(true);
+          }
+        }
+      }
+    }
+  });
+
+  it('uses the clamped parallel as the cylindrical ray anchor', () => {
+    for (const distortion of ['conformal', 'equalArea', 'equidistant'] as const) {
+      const at90 = computeCentralMeridianRays({
+        ...base,
+        family: 'cylindrical',
+        distortion,
+        phiOrigin: 90,
+      });
+      const at85 = computeCentralMeridianRays({
+        ...base,
+        family: 'cylindrical',
+        distortion,
+        phiOrigin: 85,
+      });
+      expect(at90).toEqual(at85);
+    }
+  });
+
+  it('uses the clamped standard parallel as the conic ray anchor', () => {
+    for (const distortion of ['conformal', 'equalArea', 'equidistant'] as const) {
+      const at90 = computeCentralMeridianRays({
+        ...base,
+        family: 'conic',
+        distortion,
+        phiOrigin: 90,
+      });
+      const at85 = computeCentralMeridianRays({
+        ...base,
+        family: 'conic',
+        distortion,
+        phiOrigin: 85,
+      });
+      expect(at90).toEqual(at85);
+    }
+  });
+
+  it('starts rays on the globe surface, not on a light source', () => {
+    const rays = computeCentralMeridianRays({ ...base, family: 'conic', phiOrigin: 45 });
+    for (const [start] of rays) {
+      closeTo(Math.hypot(start[0], start[1], start[2]), RADIUS, 1e-9);
+    }
+    // The first/last rays still use the unshifted globe latitude.
+    const lon = 0;
+    const first = lonLatToVec3(lon, -RAY_LAT_MAX, RADIUS);
+    for (let i = 0; i < 3; i++) closeTo(rays[0][0][i], first[i], 1e-9);
+  });
+});

@@ -1,11 +1,9 @@
 import { useMemo } from 'react';
 import { Line } from '@react-three/drei';
 import { NEON_YELLOW } from '../constants/designTokens';
-import {
-  computeCentralMeridianRays,
-  type Vec3,
-} from '../utils/auxSurfaceGeometry';
-import type { ProjectionParams } from '../store/useAppStore';
+import { computeCentralMeridianRays } from '../utils/rays';
+import type { Vec3 } from '../utils/sphereGeometry';
+import type { ProjectionParams } from '../domain/projection';
 
 // Projection light beams: a fan along the central meridian from the globe's
 // surface to the auxiliary surface. The far endpoint follows the 2D projection,

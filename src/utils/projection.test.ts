@@ -1,17 +1,23 @@
 import { describe, it, expect } from 'vitest';
 import * as d3Geo from 'd3-geo';
 import {
-  computeAreaDistortion,
+  fitLatitudeBand,
   fitProjectionToView,
   getD3Projection,
+  isInsideFitTarget,
   makeFitTarget,
-} from './projectionMapper';
+} from './projection';
 import type {
   DistortionModel,
   ProjectionFamily,
   ProjectionParams,
-} from '../store/useAppStore';
-import { MAP_SCALE, VIEW_CENTER_X, VIEW_CENTER_Y } from '../constants/geometry';
+} from '../domain/projection';
+import {
+  AZIMUTHAL_FIT_CAP_DEG,
+  MAP_SCALE,
+  VIEW_CENTER_X,
+  VIEW_CENTER_Y,
+} from '../constants/geometry';
 
 const makeParams = (over: Partial<ProjectionParams> = {}): ProjectionParams => ({
   family: 'cylindrical',
@@ -23,70 +29,96 @@ const makeParams = (over: Partial<ProjectionParams> = {}): ProjectionParams => (
 });
 
 const FAMILIES: ProjectionFamily[] = ['cylindrical', 'conic', 'azimuthal'];
-const DISTORTIONS: DistortionModel[] = ['conformal', 'equalArea', 'equidistant'];
+const DISTORTIONS: DistortionModel[] = [
+  'conformal',
+  'equalArea',
+  'equidistant',
+];
+
+const translated = (projection: d3Geo.GeoProjection) =>
+  projection.center([0, 0]).translate([VIEW_CENTER_X, VIEW_CENTER_Y]);
 
 describe('getD3Projection', () => {
   it('applies the central meridian, but no latitude rotation, to cylindrical projections', () => {
-    const projection = getD3Projection(makeParams({ lambda0: 30, phiOrigin: 20 }));
+    const projection = getD3Projection(
+      makeParams({ lambda0: 30, phiOrigin: 20 }),
+    );
     expect(projection.rotate()[0]).toBeCloseTo(-30, 9);
     expect(projection.rotate()[1]).toBeCloseTo(0, 9);
     expect(projection.rotate()[2]).toBeCloseTo(0, 9);
-    expect(
-      (projection.translate() as [number, number])[0],
-    ).toBeCloseTo(VIEW_CENTER_X, 9);
-    expect(
-      (projection.translate() as [number, number])[1],
-    ).toBeCloseTo(VIEW_CENTER_Y, 9);
+    expect((projection.translate() as [number, number])[0]).toBeCloseTo(
+      VIEW_CENTER_X,
+      9,
+    );
+    expect((projection.translate() as [number, number])[1]).toBeCloseTo(
+      VIEW_CENTER_Y,
+      9,
+    );
   });
 
   it('uses a secant Mercator scale cos(φ₀)', () => {
     const projection = getD3Projection(
-      makeParams({ family: 'cylindrical', distortion: 'conformal', phiOrigin: 30 }),
+      makeParams({
+        family: 'cylindrical',
+        distortion: 'conformal',
+        phiOrigin: 30,
+      }),
     );
-    expect(projection.scale()).toBeCloseTo(MAP_SCALE * Math.cos((30 * Math.PI) / 180), 9);
-    const reference = d3Geo
-      .geoMercator()
-      .scale(MAP_SCALE * Math.cos((30 * Math.PI) / 180))
-      .rotate([0, 0])
-      .translate([VIEW_CENTER_X, VIEW_CENTER_Y]);
+    expect(projection.scale()).toBeCloseTo(
+      MAP_SCALE * Math.cos((30 * Math.PI) / 180),
+      9,
+    );
+    const reference = translated(
+      d3Geo
+        .geoMercator()
+        .scale(MAP_SCALE * Math.cos((30 * Math.PI) / 180))
+        .rotate([0, 0]),
+    );
     expect(projection([20, 10])).toEqual(reference([20, 10]));
   });
 
   it('uses the signed standard parallel for cylindrical equal-area', () => {
     const projection = getD3Projection(
-      makeParams({ family: 'cylindrical', distortion: 'equalArea', phiOrigin: -30 }),
+      makeParams({
+        family: 'cylindrical',
+        distortion: 'equalArea',
+        phiOrigin: -30,
+      }),
     );
-    const reference = d3Geo
-      .geoEquirectangular()
-      .rotate([0, 0])
-      .scale(MAP_SCALE)
-      .translate([VIEW_CENTER_X, VIEW_CENTER_Y]);
-    // Equal-area differs from equirectangular vertically, but a point at the
-    // standard parallel keeps its horizontal position.
-    expect(projection([0, 0])?.[0]).toBeCloseTo(reference([0, 0])?.[0] ?? NaN, 9);
+    const reference = translated(
+      d3Geo.geoEquirectangular().rotate([0, 0]).scale(MAP_SCALE),
+    );
+    // Equal-area differs from equirectangular vertically; on the equator its
+    // horizontal scale is λ·cos(φ₀).
+    const a = projection([20, 0]) as [number, number];
+    const b = reference([20, 0]) as [number, number];
+    expect(a[0] - VIEW_CENTER_X).toBeCloseTo(
+      (b[0] - VIEW_CENTER_X) * Math.cos((30 * Math.PI) / 180),
+      9,
+    );
   });
 
   it('returns an equirectangular projection at φ₀ = 0', () => {
     const projection = getD3Projection(
       makeParams({ family: 'cylindrical', distortion: 'equidistant' }),
     );
-    const reference = d3Geo
-      .geoEquirectangular()
-      .rotate([0, 0])
-      .scale(MAP_SCALE)
-      .translate([VIEW_CENTER_X, VIEW_CENTER_Y]);
+    const reference = translated(
+      d3Geo.geoEquirectangular().rotate([0, 0]).scale(MAP_SCALE),
+    );
     expect(projection([20, 10])).toEqual(reference([20, 10]));
   });
 
   it('scales x by cos(φ₀) for a secant equidistant cylinder', () => {
     const projection = getD3Projection(
-      makeParams({ family: 'cylindrical', distortion: 'equidistant', phiOrigin: 60 }),
+      makeParams({
+        family: 'cylindrical',
+        distortion: 'equidistant',
+        phiOrigin: 60,
+      }),
     );
-    const reference = d3Geo
-      .geoEquirectangular()
-      .rotate([0, 0])
-      .scale(MAP_SCALE)
-      .translate([VIEW_CENTER_X, VIEW_CENTER_Y]);
+    const reference = translated(
+      d3Geo.geoEquirectangular().rotate([0, 0]).scale(MAP_SCALE),
+    );
     const a = projection([30, 10]) as [number, number];
     const b = reference([30, 10]) as [number, number];
     expect(a[0] - VIEW_CENTER_X).toBeCloseTo(
@@ -108,12 +140,13 @@ describe('getD3Projection', () => {
     expect(projection.rotate()[0]).toBeCloseTo(-10, 9);
     expect(projection.rotate()[1]).toBeCloseTo(0, 9);
 
-    const reference = d3Geo
-      .geoConicConformal()
-      .parallels([-40, -40])
-      .rotate([-10, 0])
-      .scale(MAP_SCALE)
-      .translate([VIEW_CENTER_X, VIEW_CENTER_Y]);
+    const reference = translated(
+      d3Geo
+        .geoConicConformal()
+        .parallels([-40, -40])
+        .rotate([-10, 0])
+        .scale(MAP_SCALE),
+    );
     expect(projection([0, 0])).toEqual(reference([0, 0]));
   });
 
@@ -126,21 +159,23 @@ describe('getD3Projection', () => {
         distortion === 'equalArea'
           ? d3Geo.geoConicEqualArea()
           : d3Geo.geoConicEquidistant();
-      const expected = reference
-        .parallels([-35, -35])
-        .rotate([0, 0])
-        .scale(MAP_SCALE)
-        .translate([VIEW_CENTER_X, VIEW_CENTER_Y]);
+      const expected = translated(
+        reference.parallels([-35, -35]).rotate([0, 0]).scale(MAP_SCALE),
+      );
       expect(projection([15, -20])).toEqual(expected([15, -20]));
     }
   });
 
-  it('falls back to the cylinder limit for conic |φ₀| < 10°', () => {
+  it('falls back to the exact cylinder limit for conic |φ₀| < 10°', () => {
     const conic = getD3Projection(
       makeParams({ family: 'conic', distortion: 'conformal', phiOrigin: 0 }),
     );
     const cylinder = getD3Projection(
-      makeParams({ family: 'cylindrical', distortion: 'conformal', phiOrigin: 0 }),
+      makeParams({
+        family: 'cylindrical',
+        distortion: 'conformal',
+        phiOrigin: 0,
+      }),
     );
     expect(conic([30, 20])).toEqual(cylinder([30, 20]));
   });
@@ -157,29 +192,50 @@ describe('getD3Projection', () => {
     expect(projection.rotate()[0]).toBeCloseTo(-15, 9);
     expect(projection.rotate()[1]).toBeCloseTo(-25, 9);
 
-    const reference = d3Geo
-      .geoAzimuthalEqualArea()
-      .rotate([-15, -25])
-      .scale(MAP_SCALE)
-      .translate([VIEW_CENTER_X, VIEW_CENTER_Y]);
+    const reference = translated(
+      d3Geo
+        .geoAzimuthalEqualArea()
+        .rotate([-15, -25])
+        .scale(MAP_SCALE),
+    );
     expect(projection([0, 0])).toEqual(reference([0, 0]));
   });
 
-  it('uses stereographic and azimuthal equidistant for the other models', () => {
-    const cases = [
-      ['conformal', d3Geo.geoStereographic()],
-      ['equidistant', d3Geo.geoAzimuthalEquidistant()],
-    ] as const;
-    for (const [distortion, base] of cases) {
-      const projection = getD3Projection(
-        makeParams({ family: 'azimuthal', distortion, lambda0: 0, phiOrigin: 0 }),
-      );
-      const reference = base
+  it('normalizes the stereographic half-scale convention', () => {
+    const stereographic = getD3Projection(
+      makeParams({ family: 'azimuthal', distortion: 'conformal' }),
+    );
+    const equidistant = getD3Projection(
+      makeParams({ family: 'azimuthal', distortion: 'equidistant' }),
+    );
+    expect(stereographic.scale()).toBeCloseTo(2 * MAP_SCALE, 9);
+    expect(equidistant.scale()).toBeCloseTo(MAP_SCALE, 9);
+
+    const reference = translated(
+      d3Geo
+        .geoStereographic()
         .rotate([0, 0])
-        .scale(MAP_SCALE)
-        .translate([VIEW_CENTER_X, VIEW_CENTER_Y]);
-      expect(projection([20, 10])).toEqual(reference([20, 10]));
-    }
+        .scale(2 * MAP_SCALE),
+    );
+    expect(stereographic([20, 10])).toEqual(reference([20, 10]));
+  });
+
+  it('uses azimuthal equidistant for the equidistant model', () => {
+    const projection = getD3Projection(
+      makeParams({
+        family: 'azimuthal',
+        distortion: 'equidistant',
+        lambda0: 0,
+        phiOrigin: 0,
+      }),
+    );
+    const reference = translated(
+      d3Geo
+        .geoAzimuthalEquidistant()
+        .rotate([0, 0])
+        .scale(MAP_SCALE),
+    );
+    expect(projection([20, 10])).toEqual(reference([20, 10]));
   });
 
   it('all nine family × distortion combinations are finite at their centre', () => {
@@ -199,16 +255,47 @@ describe('getD3Projection', () => {
 
   it('clamps near-polar standard parallels instead of producing NaN', () => {
     const cylindrical = getD3Projection(
-      makeParams({ family: 'cylindrical', distortion: 'conformal', phiOrigin: 90 }),
+      makeParams({
+        family: 'cylindrical',
+        distortion: 'conformal',
+        phiOrigin: 90,
+      }),
     );
     expect(Number.isFinite(cylindrical.scale())).toBe(true);
 
     const conic = getD3Projection(
-      makeParams({ family: 'conic', distortion: 'equalArea', phiOrigin: -90 }),
+      makeParams({
+        family: 'conic',
+        distortion: 'equalArea',
+        phiOrigin: -90,
+      }),
     );
     const point = conic([0, -90]);
     expect(point).not.toBeNull();
     expect(Number.isFinite((point as number[])[1])).toBe(true);
+  });
+});
+
+describe('fitLatitudeBand', () => {
+  it('uses the full clipped band for cylindrical projections', () => {
+    expect(fitLatitudeBand(makeParams())).toEqual({ minLat: -85, maxLat: 85 });
+  });
+
+  it('centres the conic band on the signed standard parallel', () => {
+    expect(
+      fitLatitudeBand(
+        makeParams({ family: 'conic', phiOrigin: 45 }),
+      ),
+    ).toEqual({ minLat: -30, maxLat: 85 });
+    expect(
+      fitLatitudeBand(makeParams({ family: 'conic', phiOrigin: -45 })),
+    ).toEqual({ minLat: -85, maxLat: 30 });
+  });
+
+  it('uses the cylinder band for the conic limit', () => {
+    expect(
+      fitLatitudeBand(makeParams({ family: 'conic', phiOrigin: 5 })),
+    ).toEqual({ minLat: -85, maxLat: 85 });
   });
 });
 
@@ -222,37 +309,82 @@ describe('makeFitTarget', () => {
 
   it('centres the conic fit band on the standard parallel', () => {
     const target = makeFitTarget(
-      makeParams({ family: 'conic', distortion: 'conformal', phiOrigin: 45 }),
+      makeParams({ family: 'conic', phiOrigin: 45 }),
     );
     const lats = target.coordinates[0].map(([, lat]) => lat);
     expect(Math.min(...lats)).toBeCloseTo(-30, 9);
     expect(Math.max(...lats)).toBeCloseTo(85, 9);
   });
 
-  it('flips the conic fit band for a southern standard parallel', () => {
-    const target = makeFitTarget(
-      makeParams({ family: 'conic', distortion: 'equalArea', phiOrigin: -45 }),
-    );
-    const lats = target.coordinates[0].map(([, lat]) => lat);
-    expect(Math.min(...lats)).toBeCloseTo(-85, 9);
-    expect(Math.max(...lats)).toBeCloseTo(30, 9);
-  });
-
-  it('uses a finite cap for the stereographic projection', () => {
-    const target = makeFitTarget(
-      makeParams({ family: 'azimuthal', distortion: 'conformal', lambda0: 10, phiOrigin: 60 }),
-    );
-    expect(d3Geo.geoContains(target, [10, 60])).toBe(true);
-    expect(d3Geo.geoContains(target, [-170, -60])).toBe(false);
+  it('uses a finite cap for every azimuthal model', () => {
+    for (const distortion of DISTORTIONS) {
+      const target = makeFitTarget(
+        makeParams({
+          family: 'azimuthal',
+          distortion,
+          lambda0: 10,
+          phiOrigin: 60,
+        }),
+      );
+      expect(d3Geo.geoContains(target, [10, 60])).toBe(true);
+      expect(d3Geo.geoContains(target, [-170, -60])).toBe(false);
+      expect(
+        d3Geo.geoContains(target, [10, 60 - AZIMUTHAL_FIT_CAP_DEG + 1]),
+      ).toBe(true);
+      expect(
+        d3Geo.geoContains(target, [10, 60 - AZIMUTHAL_FIT_CAP_DEG - 1]),
+      ).toBe(false);
+    }
   });
 
   it('uses the cylinder band for the conic limit', () => {
     const target = makeFitTarget(
-      makeParams({ family: 'conic', distortion: 'conformal', phiOrigin: 0 }),
+      makeParams({ family: 'conic', phiOrigin: 0 }),
     );
     const lats = target.coordinates[0].map(([, lat]) => lat);
     expect(Math.min(...lats)).toBeCloseTo(-85, 9);
     expect(Math.max(...lats)).toBeCloseTo(85, 9);
+  });
+});
+
+describe('isInsideFitTarget', () => {
+  it('includes the cylindrical band boundaries', () => {
+    const params = makeParams();
+    expect(isInsideFitTarget(params, 0, 85)).toBe(true);
+    expect(isInsideFitTarget(params, 0, -85)).toBe(true);
+    expect(isInsideFitTarget(params, 0, 85.1)).toBe(false);
+  });
+
+  it('uses the conic band', () => {
+    const params = makeParams({ family: 'conic', phiOrigin: 45 });
+    expect(isInsideFitTarget(params, 0, -30)).toBe(true);
+    expect(isInsideFitTarget(params, 0, 85)).toBe(true);
+    expect(isInsideFitTarget(params, 0, 86)).toBe(false);
+  });
+
+  it('uses the angular cap for azimuthal projections', () => {
+    const params = makeParams({
+      family: 'azimuthal',
+      distortion: 'conformal',
+      lambda0: 30,
+      phiOrigin: 50,
+    });
+    expect(isInsideFitTarget(params, 30, 50)).toBe(true);
+    // 100° due south of the centre.
+    expect(isInsideFitTarget(params, 30, -50)).toBe(true);
+    expect(isInsideFitTarget(params, 30, -51)).toBe(false);
+  });
+
+  it('includes the full 100° ring around a pole', () => {
+    const params = makeParams({
+      family: 'azimuthal',
+      distortion: 'equalArea',
+      lambda0: 0,
+      phiOrigin: 90,
+    });
+    expect(isInsideFitTarget(params, 0, -10)).toBe(true);
+    expect(isInsideFitTarget(params, 180, -10)).toBe(true);
+    expect(isInsideFitTarget(params, 0, -11)).toBe(false);
   });
 });
 
@@ -288,14 +420,15 @@ describe('fitProjectionToView', () => {
       distortion: 'conformal',
       phiOrigin: 45,
     });
+    const target = makeFitTarget(params);
     const projection = fitProjectionToView(
       getD3Projection(params),
       W,
       H,
-      makeFitTarget(params),
+      target,
       M,
     );
-    const bounds = d3Geo.geoPath(projection).bounds(makeFitTarget(params));
+    const bounds = d3Geo.geoPath(projection).bounds(target);
     expect(bounds[1][0] - bounds[0][0]).toBeGreaterThan(W * 0.3);
     expect(bounds[1][1] - bounds[0][1]).toBeGreaterThan(H * 0.3);
   });
@@ -306,14 +439,35 @@ describe('fitProjectionToView', () => {
       distortion: 'conformal',
       phiOrigin: 90,
     });
+    const target = makeFitTarget(params);
     const projection = fitProjectionToView(
       getD3Projection(params),
       W,
       H,
-      makeFitTarget(params),
+      target,
       M,
     );
-    const bounds = d3Geo.geoPath(projection).bounds(makeFitTarget(params));
+    const bounds = d3Geo.geoPath(projection).bounds(target);
+    expect(bounds[1][0] - bounds[0][0]).toBeGreaterThan(W * 0.3);
+    expect(bounds[1][1] - bounds[0][1]).toBeGreaterThan(H * 0.3);
+  });
+
+  it('does not collapse a near-polar secant cylinder', () => {
+    const params = makeParams({
+      family: 'cylindrical',
+      distortion: 'conformal',
+      phiOrigin: 90,
+    });
+    const target = makeFitTarget(params);
+    const projection = fitProjectionToView(
+      getD3Projection(params),
+      W,
+      H,
+      target,
+      M,
+    );
+    const bounds = d3Geo.geoPath(projection).bounds(target);
+    expect(Number.isFinite(bounds[0][0])).toBe(true);
     expect(bounds[1][0] - bounds[0][0]).toBeGreaterThan(W * 0.3);
     expect(bounds[1][1] - bounds[0][1]).toBeGreaterThan(H * 0.3);
   });
@@ -338,6 +492,18 @@ describe('fitProjectionToView', () => {
     }
   });
 
+  it('handles non-finite viewport values', () => {
+    const params = makeParams();
+    const projection = fitProjectionToView(
+      getD3Projection(params),
+      Number.NaN,
+      Number.POSITIVE_INFINITY,
+      makeFitTarget(params),
+      Number.NaN,
+    );
+    expect(Number.isFinite(projection.scale())).toBe(true);
+  });
+
   it('accepts the scaleFactor extremes without changing the fit maths', () => {
     for (const scaleFactor of [0.9, 1, 1.1]) {
       const params = makeParams({ scaleFactor });
@@ -352,86 +518,6 @@ describe('fitProjectionToView', () => {
       const bounds = d3Geo.geoPath(projection).bounds(target);
       expect(bounds[0][0]).toBeGreaterThanOrEqual(15);
       expect(bounds[1][1]).toBeLessThanOrEqual(585);
-    }
-  });
-});
-
-describe('computeAreaDistortion', () => {
-  it('is ~0% for equal-area projections', () => {
-    expect(
-      computeAreaDistortion(
-        makeParams({ family: 'cylindrical', distortion: 'equalArea' }),
-      ),
-    ).toBeLessThan(1);
-    expect(
-      computeAreaDistortion(
-        makeParams({ family: 'azimuthal', distortion: 'equalArea', phiOrigin: 20 }),
-      ),
-    ).toBeLessThan(1);
-    expect(
-      computeAreaDistortion(
-        makeParams({ family: 'conic', distortion: 'equalArea', phiOrigin: 40 }),
-      ),
-    ).toBeLessThan(1);
-  });
-
-  it('is large and positive for Mercator', () => {
-    expect(
-      computeAreaDistortion(
-        makeParams({ family: 'cylindrical', distortion: 'conformal' }),
-      ),
-    ).toBeGreaterThan(50);
-  });
-
-  it('is positive for conformal projections in every family', () => {
-    expect(
-      computeAreaDistortion(
-        makeParams({ family: 'conic', distortion: 'conformal', phiOrigin: -40 }),
-      ),
-    ).toBeGreaterThan(0);
-    expect(
-      computeAreaDistortion(
-        makeParams({ family: 'azimuthal', distortion: 'conformal', phiOrigin: 30 }),
-      ),
-    ).toBeGreaterThan(0);
-  });
-
-  it('measures only the region the map is fitted to', () => {
-    // Without restricting the sample to the conic fit band, the singular far
-    // pole would dominate the mean. The visible band keeps it meaningful.
-    const conic = computeAreaDistortion(
-      makeParams({ family: 'conic', distortion: 'conformal', phiOrigin: 80 }),
-    );
-    expect(conic).toBeGreaterThan(0);
-    expect(conic).toBeLessThan(200);
-
-    // The stereographic fit cap excludes the infinite antipode.
-    const stereographic = computeAreaDistortion(
-      makeParams({ family: 'azimuthal', distortion: 'conformal', phiOrigin: 90 }),
-    );
-    expect(stereographic).toBeGreaterThan(0);
-    expect(stereographic).toBeLessThan(300);
-  });
-
-  it('does not depend on the 3D immersion scaleFactor', () => {
-    for (const phiOrigin of [0, 30, 45]) {
-      const a = computeAreaDistortion(makeParams({ phiOrigin, scaleFactor: 0.9 }));
-      const b = computeAreaDistortion(makeParams({ phiOrigin, scaleFactor: 1.1 }));
-      expect(a).toBeCloseTo(b, 9);
-    }
-  });
-
-  it('is finite and non-negative across all combinations and clamped poles', () => {
-    for (const family of FAMILIES) {
-      for (const distortion of DISTORTIONS) {
-        for (const phiOrigin of [0, 10, 45, -45, 80, 90, -90]) {
-          const value = computeAreaDistortion(
-            makeParams({ family, distortion, phiOrigin }),
-          );
-          expect(Number.isFinite(value)).toBe(true);
-          expect(value).toBeGreaterThanOrEqual(0);
-        }
-      }
     }
   });
 });

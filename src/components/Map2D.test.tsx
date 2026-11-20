@@ -25,6 +25,11 @@ const sampleFc: FeatureCollection = {
   ],
 };
 
+const layers = () => ({
+  land: sampleFc,
+  countries: sampleFc,
+});
+
 describe('Map2D', () => {
   beforeEach(() => {
     useAppStore.setState({
@@ -32,10 +37,10 @@ describe('Map2D', () => {
       showTissot: false,
       showBorders: false,
       detailedMap: false,
-      geoJsonData: sampleFc,
-      land50GeoJson: sampleFc,
-      countriesGeoJson: null,
-      countries110GeoJson: null,
+      geoData: {
+        detailed: layers(),
+        lightweight: layers(),
+      },
       geoDataStatus: 'ready',
       geoDataError: null,
     });
@@ -64,7 +69,6 @@ describe('Map2D', () => {
       useAppStore.setState({
         detailedMap: true,
         showBorders: true,
-        countriesGeoJson: sampleFc,
       }),
     );
     const { container } = render(<Map2D />);
@@ -77,32 +81,49 @@ describe('Map2D', () => {
       useAppStore.setState({
         detailedMap: false,
         showBorders: true,
-        countries110GeoJson: sampleFc,
       }),
     );
     const { container } = render(<Map2D />);
     expect(container.querySelectorAll('path').length).toBeGreaterThan(2);
   });
 
-  it('falls back to 110m land when the detailed land failed to load', () => {
+  it('falls back to lightweight land when the detailed file failed', () => {
     act(() =>
       useAppStore.setState({
         detailedMap: true,
-        land50GeoJson: null,
-        geoJsonData: sampleFc,
+        geoData: {
+          detailed: null,
+          lightweight: layers(),
+        },
       }),
     );
     const { container } = render(<Map2D />);
     expect(container.querySelector('svg[data-map="true"]')).not.toBeNull();
   });
 
-  it('falls back to 110m borders when the detailed borders failed to load', () => {
+  it('falls back to detailed land when the lightweight file failed', () => {
+    act(() =>
+      useAppStore.setState({
+        detailedMap: false,
+        geoData: {
+          detailed: layers(),
+          lightweight: null,
+        },
+      }),
+    );
+    const { container } = render(<Map2D />);
+    expect(container.querySelector('svg[data-map="true"]')).not.toBeNull();
+  });
+
+  it('falls back to lightweight borders when the detailed file failed', () => {
     act(() =>
       useAppStore.setState({
         detailedMap: true,
         showBorders: true,
-        countriesGeoJson: null,
-        countries110GeoJson: sampleFc,
+        geoData: {
+          detailed: null,
+          lightweight: layers(),
+        },
       }),
     );
     const { container } = render(<Map2D />);
@@ -112,8 +133,7 @@ describe('Map2D', () => {
   it('shows a loading state when no map data is available yet', () => {
     act(() =>
       useAppStore.setState({
-        geoJsonData: null,
-        land50GeoJson: null,
+        geoData: null,
         geoDataStatus: 'loading',
       }),
     );
@@ -128,8 +148,7 @@ describe('Map2D', () => {
       .mockResolvedValue();
     act(() =>
       useAppStore.setState({
-        geoJsonData: null,
-        land50GeoJson: null,
+        geoData: null,
         geoDataStatus: 'error',
         geoDataError: 'Сеть недоступна',
       }),
@@ -144,8 +163,7 @@ describe('Map2D', () => {
   it('shows a ready-but-empty state when all datasets are missing', () => {
     act(() =>
       useAppStore.setState({
-        geoJsonData: null,
-        land50GeoJson: null,
+        geoData: { detailed: null, lightweight: null },
         geoDataStatus: 'ready',
       }),
     );

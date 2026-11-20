@@ -1,9 +1,10 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { act, renderHook } from '@testing-library/react';
 import {
+  useGeoData,
+  useGlobeLand,
   useMapProjectionParams,
   useProjectionParams,
-  useGeoData,
 } from './selectors';
 import { defaultParamsForFamily, useAppStore } from './useAppStore';
 import type { FeatureCollection } from 'geojson';
@@ -17,10 +18,7 @@ describe('store selectors', () => {
   beforeEach(() => {
     useAppStore.setState({
       ...defaultParamsForFamily('cylindrical'),
-      geoJsonData: null,
-      land50GeoJson: null,
-      countriesGeoJson: null,
-      countries110GeoJson: null,
+      geoData: null,
     });
   });
 
@@ -47,18 +45,51 @@ describe('store selectors', () => {
     expect(result.current.lambda0).toBe(45);
   });
 
-  it('useGeoData returns the four datasets', () => {
+  it('useGeoData returns both resolution sets', () => {
     const { result } = renderHook(() => useGeoData());
-    expect(result.current.geoJsonData).toBeNull();
+    expect(result.current).toBeNull();
+
+    const detailed = { land: emptyCollection, countries: emptyCollection };
+    act(() =>
+      useAppStore.setState({
+        geoData: { detailed, lightweight: null },
+      }),
+    );
+    expect(result.current?.detailed).toBe(detailed);
+    expect(result.current?.lightweight).toBeNull();
+  });
+
+  it('useGlobeLand prefers the lightweight land and falls back to detailed', () => {
+    const { result } = renderHook(() => useGlobeLand());
+    expect(result.current).toBeNull();
+
+    const detailedLand = {
+      type: 'FeatureCollection',
+      features: [],
+    } satisfies FeatureCollection;
+    const lightweightLand = {
+      type: 'FeatureCollection',
+      features: [],
+    } satisfies FeatureCollection;
 
     act(() =>
       useAppStore.setState({
-        geoJsonData: emptyCollection,
-        countries110GeoJson: emptyCollection,
+        geoData: {
+          detailed: { land: detailedLand, countries: null },
+          lightweight: null,
+        },
       }),
     );
-    expect(result.current.geoJsonData).toBe(emptyCollection);
-    expect(result.current.countries110GeoJson).toBe(emptyCollection);
-    expect(result.current.land50GeoJson).toBeNull();
+    expect(result.current).toBe(detailedLand);
+
+    act(() =>
+      useAppStore.setState({
+        geoData: {
+          detailed: { land: detailedLand, countries: null },
+          lightweight: { land: lightweightLand, countries: null },
+        },
+      }),
+    );
+    expect(result.current).toBe(lightweightLand);
   });
 });

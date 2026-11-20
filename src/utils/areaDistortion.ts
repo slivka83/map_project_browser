@@ -1,0 +1,136 @@
+// Area-distortion metric for the visible map region.
+//
+// Every projection in projection.ts is normalized so its local linear scale at
+// the natural reference point (equator / standard parallel / tangent point) is
+// MAP_SCALE. The nominal local area scale is therefore MAP_SCALE². For each
+// sampled cell we compare the projected area with the true spherical area and
+// average the absolute relative deviation, weighted by cos φ (the area element).
+//
+// Equal-area projections report ~0%. Conformal/equidistant projections report a
+// positive percentage. Unlike the old "excess over the least-distorted cell"
+// metric, compression and stretching are both counted, so a secant projection
+// is at its true scale (0%) on its standard parallel.
+
+import { MAP_SCALE, degToRad } from '../constants/geometry';
+import type { ProjectionParams } from '../domain/projection';
+import { getD3Projection, isInsideFitTarget } from './projection';
+
+const SAMPLE_STEP_DEG = 5;
+const SAMPLE_LAT_LIMIT = 85;
+const SAMPLE_HALF_SIZE_DEG = 0.1;
+const NOMINAL_AREA_SCALE = MAP_SCALE * MAP_SCALE;
+
+type Point = [number, number];
+
+function orient(a: Point, b: Point, c: Point): number {
+  return (b[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (b[1] - a[1]);
+}
+
+function segmentsCross(a: Point, b: Point, c: Point, d: Point): boolean {
+  return (
+    orient(a, b, c) * orient(a, b, d) < 0 &&
+    orient(c, d, a) * orient(c, d, b) < 0
+  );
+}
+
+function quadSelfIntersects(p: Point[]): boolean {
+  return (
+    segmentsCross(p[0], p[1], p[2], p[3]) ||
+    segmentsCross(p[1], p[2], p[3], p[0])
+  );
+}
+
+// Local area scale (projected px² per steradian) at (lon, lat), measured from a
+// small lon/lat quad. Returns null when a corner is non-finite or the quad folds
+// onto itself (a projection seam or a singularity).
+export function measureLocalAreaScale(
+  projection: ReturnType<typeof getD3Projection>,
+  lon: number,
+  lat: number,
+  d: number,
+): number | null {
+  const corners: (Point | null)[] = [
+    projection([lon - d, lat - d]) as Point | null,
+    projection([lon + d, lat - d]) as Point | null,
+    projection([lon + d, lat + d]) as Point | null,
+    projection([lon - d, lat + d]) as Point | null,
+  ];
+  if (
+    corners.some(
+      (c) => !c || !Number.isFinite(c[0]) || !Number.isFinite(c[1]),
+    )
+  ) {
+    return null;
+  }
+
+  const p = corners as Point[];
+  if (quadSelfIntersects(p)) return null;
+
+  let projectedArea = 0;
+  for (let i = 0; i < p.length; i++) {
+    const [x1, y1] = p[i];
+    const [x2, y2] = p[(i + 1) % p.length];
+    projectedArea += x1 * y2 - x2 * y1;
+  }
+  projectedArea = Math.abs(projectedArea) / 2;
+  if (projectedArea <= 0) return null;
+
+  const dRad = degToRad(d);
+  const trueArea = Math.cos(degToRad(lat)) * (2 * dRad) * (2 * dRad);
+  if (!Number.isFinite(trueArea) || trueArea <= 0) return null;
+
+  return projectedArea / trueArea;
+}
+
+function normalizeLongitude(deg: number): number {
+  return (((deg + 180) % 360) + 360) % 360 - 180;
+}
+
+// Cylindrical and conic projections cut at the antimeridian of the rotated
+// sphere (λ₀ + 180), not at the geographic ±180. A quad crossing that cut has
+// corners on opposite sides of the map and would produce a phantom area.
+function isNearProjectionSeam(
+  lon: number,
+  lambda0: number,
+  halfSize: number,
+): boolean {
+  return Math.abs(normalizeLongitude(lon - lambda0)) > 180 - halfSize;
+}
+
+/**
+ * Area-weighted mean absolute areal distortion (in percent) over the region the
+ * map is fitted to. Returns 0 when no valid samples are available.
+ */
+export function computeAreaDistortion(params: ProjectionParams): number {
+  const projection = getD3Projection(params);
+  const skipSeam = params.family !== 'azimuthal';
+
+  let numerator = 0;
+  let denominator = 0;
+
+  for (let lat = -SAMPLE_LAT_LIMIT; lat <= SAMPLE_LAT_LIMIT; lat += SAMPLE_STEP_DEG) {
+    for (let lon = -180; lon < 180; lon += SAMPLE_STEP_DEG) {
+      if (skipSeam && isNearProjectionSeam(lon, params.lambda0, SAMPLE_HALF_SIZE_DEG)) {
+        continue;
+      }
+      if (!isInsideFitTarget(params, lon, lat)) continue;
+
+      const scale = measureLocalAreaScale(
+        projection,
+        lon,
+        lat,
+        SAMPLE_HALF_SIZE_DEG,
+      );
+      if (scale == null) continue;
+
+      const ratio = scale / NOMINAL_AREA_SCALE;
+      if (!Number.isFinite(ratio)) continue;
+
+      const weight = Math.cos(degToRad(lat));
+      numerator += weight * Math.abs(ratio - 1);
+      denominator += weight;
+    }
+  }
+
+  return denominator > 0 ? (numerator / denominator) * 100 : 0;
+}

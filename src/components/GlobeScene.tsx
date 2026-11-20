@@ -1,7 +1,6 @@
 import { Canvas } from '@react-three/fiber';
 import { OrbitControls } from '@react-three/drei';
-import { useAppStore } from '../store/useAppStore';
-import { useProjectionParams } from '../store/selectors';
+import { useGlobeLand, useProjectionParams } from '../store/selectors';
 import Globe from './Globe';
 import AuxSurface from './AuxSurface';
 import IntersectionRings from './IntersectionRings';
@@ -18,7 +17,7 @@ const DPR: [number, number] = [1, 2];
 
 export default function GlobeScene() {
   const params = useProjectionParams();
-  const geoJson = useAppStore((s) => s.geoJsonData);
+  const geoJson = useGlobeLand();
 
   return (
     <Canvas camera={CAMERA} dpr={DPR} gl={GL}>

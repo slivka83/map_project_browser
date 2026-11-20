@@ -83,6 +83,33 @@ describe('computeTangentBasis', () => {
     ];
     for (let i = 0; i < 3; i++) closeTo(crossEN[i], basis.normal[i], 1e-9);
   });
+
+  it('orients the polar basis along the requested meridian', () => {
+    const atZero = computeTangentBasis(0, 90);
+    expect(atZero.normal[1]).toBeCloseTo(1, 12);
+    closeTo(atZero.east[0], 1, 1e-12);
+    closeTo(atZero.east[2], 0, 1e-12);
+    closeTo(atZero.north[0], 0, 1e-12);
+    closeTo(atZero.north[2], -1, 1e-12);
+
+    const atNinety = computeTangentBasis(90, 90);
+    closeTo(atNinety.east[0], 0, 1e-12);
+    closeTo(atNinety.east[2], -1, 1e-12);
+    closeTo(atNinety.north[0], -1, 1e-12);
+    closeTo(atNinety.north[2], 0, 1e-12);
+  });
+
+  it('remains a right-handed frame at both poles', () => {
+    for (const [lon, lat] of [[0, 90], [45, 90], [0, -90], [120, -90]]) {
+      const basis = computeTangentBasis(lon, lat);
+      const crossEN: Vec3 = [
+        basis.east[1] * basis.north[2] - basis.east[2] * basis.north[1],
+        basis.east[2] * basis.north[0] - basis.east[0] * basis.north[2],
+        basis.east[0] * basis.north[1] - basis.east[1] * basis.north[0],
+      ];
+      for (let i = 0; i < 3; i++) closeTo(crossEN[i], basis.normal[i], 1e-9);
+    }
+  });
 });
 
 describe('circlePoints', () => {
@@ -94,6 +121,18 @@ describe('circlePoints', () => {
       closeTo(y, 2, 1e-9);
     }
     for (let i = 0; i < 3; i++) closeTo(points[0][i], points[8][i], 1e-9);
+  });
+
+  it('never divides by zero when the segment count is invalid', () => {
+    const points = circlePoints(5, 2, 0);
+    expect(points).toHaveLength(2);
+    for (const [x, y, z] of points) {
+      expect([x, y, z].every(Number.isFinite)).toBe(true);
+    }
+  });
+
+  it('falls back to the default segment count for NaN', () => {
+    expect(circlePoints(5, 2, Number.NaN)).toHaveLength(97);
   });
 });
 

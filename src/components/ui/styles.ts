@@ -1,4 +1,7 @@
-import { NEON_BLUE_GLOW } from '../../constants/designTokens';
+import {
+  NEON_BLUE_GLOW,
+  NEON_BLUE_LINE,
+} from '../../constants/designTokens';
 
 // Shared control styling (spec §5 "spaceship control panel" look).
 // Colors come from CSS variables defined in index.css @theme so Tailwind can
@@ -20,4 +23,4 @@ export const iconBtnPlain =
   'flex h-9 w-9 items-center justify-center text-neon-blue/80 transition hover:text-neon-blue';
 
 export const iconGlow = (active: boolean): string =>
-  active ? NEON_BLUE_GLOW : 'drop-shadow(0 0 4px rgba(0,229,255,0.45))';
+  active ? NEON_BLUE_GLOW : `drop-shadow(0 0 4px ${NEON_BLUE_LINE})`;

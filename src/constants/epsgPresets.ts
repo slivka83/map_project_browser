@@ -2,7 +2,7 @@ import type {
   DistortionModel,
   ProjectionFamily,
   ProjectionParams,
-} from '../store/useAppStore';
+} from '../domain/projection';
 
 export interface EpsgEntry {
   /** Authority code, e.g. EPSG:3857. */
@@ -14,9 +14,9 @@ export interface EpsgEntry {
   /** CRS units. */
   units: string;
   /**
-   * True when the real CRS uses two standard parallels (or another detail the
-   * simulator cannot represent exactly); the nearest single-parallel model is
-   * used.
+   * True when the simulator cannot represent a detail of the real CRS exactly:
+   * two standard parallels, a polar-stereographic standard parallel, or
+   * another parameter that is replaced by the nearest single-model value.
    */
   approx?: boolean;
   params: ProjectionParams;
@@ -44,14 +44,17 @@ function preset(
 
 // Real, widely used projected CRS that map onto the simulator's nine
 // family × distortion models. The simulator is spherical, so every entry is a
-// spherical approximation of the ellipsoidal EPSG definition.
+// spherical approximation of the ellipsoidal EPSG definition. `approx` marks
+// the additional detail loss (two parallels / non-polar standard parallel).
 export const EPSG_PRESETS: EpsgEntry[] = [
   preset('EPSG:3857', 'WGS 84 / Псевдо-Меркатор', 'Mercator', 'cylindrical', 'conformal', 0, 0),
   preset('EPSG:3395', 'WGS 84 / Всемирный Меркатор', 'Mercator', 'cylindrical', 'conformal', 0, 0),
   preset('EPSG:32662', 'WGS 84 / Плате-Карре', 'Equidistant Cylindrical', 'cylindrical', 'equidistant', 0, 0),
   preset('EPSG:4087', 'WGS 84 / Всемирная равнопромежуточная', 'Equidistant Cylindrical', 'cylindrical', 'equidistant', 0, 0),
-  preset('EPSG:3031', 'WGS 84 / Антарктическая полярная стереографическая', 'Polar Stereographic', 'azimuthal', 'conformal', 0, -90),
-  preset('EPSG:3995', 'WGS 84 / Арктическая полярная стереографическая', 'Polar Stereographic', 'azimuthal', 'conformal', 0, 90),
+  // Polar stereographic variant B: the real CRS uses a standard parallel at
+  // ±71° (3031/3995) or 70° (3413), while the simulator uses the tangent plane.
+  preset('EPSG:3031', 'WGS 84 / Антарктическая полярная стереографическая', 'Polar Stereographic', 'azimuthal', 'conformal', 0, -90, true),
+  preset('EPSG:3995', 'WGS 84 / Арктическая полярная стереографическая', 'Polar Stereographic', 'azimuthal', 'conformal', 0, 90, true),
   preset('EPSG:3413', 'WGS 84 / NSIDC Sea Ice Polar Stereographic North', 'Polar Stereographic', 'azimuthal', 'conformal', -45, 90, true),
   preset('EPSG:3035', 'ETRS89-extended / LAEA Europe', 'Lambert Azimuthal Equal Area', 'azimuthal', 'equalArea', 10, 52),
   preset('EPSG:3574', 'North Pole LAEA Atlantic', 'Lambert Azimuthal Equal Area', 'azimuthal', 'equalArea', -40, 90),

@@ -6,6 +6,7 @@ import {
   type DistortionModel,
   type ProjectionFamily,
 } from './useAppStore';
+import { selectMapLayers } from '../domain/geoData';
 import type { Topology } from 'topojson-specification';
 
 const topology = {
@@ -24,9 +25,16 @@ const topology = {
   arcs: [[[0, 0], [1, 0], [1, 1], [0, 1], [0, 0]]],
 } as unknown as Topology;
 
-const okResponse = () => ({
+const countriesOnlyTopology = {
+  ...topology,
+  objects: {
+    countries: topology.objects.countries,
+  },
+} as unknown as Topology;
+
+const okResponse = (payload: unknown = topology) => ({
   ok: true,
-  json: () => Promise.resolve(topology),
+  json: () => Promise.resolve(payload),
 });
 
 describe('useAppStore', () => {
@@ -36,10 +44,7 @@ describe('useAppStore', () => {
       showTissot: false,
       showBorders: false,
       detailedMap: false,
-      geoJsonData: null,
-      land50GeoJson: null,
-      countriesGeoJson: null,
-      countries110GeoJson: null,
+      geoData: null,
       geoDataStatus: 'idle',
       geoDataError: null,
     });
@@ -60,6 +65,7 @@ describe('useAppStore', () => {
     expect(state.showTissot).toBe(false);
     expect(state.showBorders).toBe(false);
     expect(state.detailedMap).toBe(false);
+    expect(state.geoData).toBeNull();
     expect(state.geoDataStatus).toBe('idle');
     expect(state.geoDataError).toBeNull();
   });
@@ -71,6 +77,7 @@ describe('useAppStore', () => {
       azimuthal: 'equalArea',
     });
     expect(defaultParamsForFamily('conic').distortion).toBe('equidistant');
+    expect(defaultParamsForFamily('azimuthal').distortion).toBe('equalArea');
   });
 
   it('changes numeric parameters via setParam', () => {
@@ -83,6 +90,26 @@ describe('useAppStore', () => {
     expect(state.phiOrigin).toBe(-45);
     expect(state.scaleFactor).toBe(1.05);
     expect(state.family).toBe('cylindrical');
+  });
+
+  it('clamps numeric parameters and ignores non-finite values', () => {
+    useAppStore.getState().setParam('lambda0', 300);
+    expect(useAppStore.getState().lambda0).toBe(180);
+
+    useAppStore.getState().setParam('lambda0', -300);
+    expect(useAppStore.getState().lambda0).toBe(-180);
+
+    useAppStore.getState().setParam('phiOrigin', 100);
+    expect(useAppStore.getState().phiOrigin).toBe(90);
+
+    useAppStore.getState().setParam('scaleFactor', 2);
+    expect(useAppStore.getState().scaleFactor).toBe(1.1);
+
+    useAppStore.getState().setParam('scaleFactor', Number.NaN);
+    expect(useAppStore.getState().scaleFactor).toBe(1);
+
+    useAppStore.getState().setParam('lambda0', Number.POSITIVE_INFINITY);
+    expect(useAppStore.getState().lambda0).toBe(0);
   });
 
   it('changes the distortion without touching the family or other params', () => {
@@ -112,7 +139,7 @@ describe('useAppStore', () => {
     expect(state.showTissot).toBe(false);
   });
 
-  it('applyPreset merges partial fields and preserves the rest', () => {
+  it('applyPreset merges partial fields and clamps them', () => {
     useAppStore.setState({
       family: 'conic',
       distortion: 'equidistant',
@@ -120,9 +147,9 @@ describe('useAppStore', () => {
       phiOrigin: 45,
       scaleFactor: 1.1,
     });
-    useAppStore.getState().applyPreset({ lambda0: 10 });
+    useAppStore.getState().applyPreset({ lambda0: 300, scaleFactor: 9 });
     const state = useAppStore.getState();
-    expect(state.lambda0).toBe(10);
+    expect(state.lambda0).toBe(180);
     expect(state.family).toBe('conic');
     expect(state.distortion).toBe('equidistant');
     expect(state.phiOrigin).toBe(45);
@@ -193,29 +220,26 @@ describe('useAppStore', () => {
     expect(state.showTissot).toBe(true);
   });
 
-  it('loadGeoData loads all four datasets and marks the status ready', async () => {
+  it('loadGeoData loads both resolutions and marks the status ready', async () => {
     const fetchMock = vi.fn().mockResolvedValue(okResponse());
     vi.stubGlobal('fetch', fetchMock);
 
     await useAppStore.getState().loadGeoData();
     const state = useAppStore.getState();
 
-    expect(fetchMock).toHaveBeenCalledTimes(4);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
     expect(state.geoDataStatus).toBe('ready');
     expect(state.geoDataError).toBeNull();
-    for (const dataset of [
-      state.geoJsonData,
-      state.land50GeoJson,
-      state.countriesGeoJson,
-      state.countries110GeoJson,
-    ]) {
-      expect(dataset).not.toBeNull();
-      expect(dataset?.type).toBe('FeatureCollection');
-      expect((dataset?.features.length ?? 0)).toBeGreaterThan(0);
+    for (const layers of [state.geoData?.detailed, state.geoData?.lightweight]) {
+      expect(layers).not.toBeNull();
+      if (!layers) continue;
+      expect(layers.land?.type).toBe('FeatureCollection');
+      expect(layers.countries?.type).toBe('FeatureCollection');
+      expect((layers.land?.features.length ?? 0)).toBeGreaterThan(0);
     }
   });
 
-  it('isolates a single failed dataset and keeps the others', async () => {
+  it('keeps working when one resolution fails', async () => {
     vi.stubGlobal(
       'fetch',
       vi.fn((url: string) =>
@@ -228,22 +252,33 @@ describe('useAppStore', () => {
     await useAppStore.getState().loadGeoData();
     const state = useAppStore.getState();
     expect(state.geoDataStatus).toBe('ready');
-    expect(state.geoJsonData).not.toBeNull();
-    expect(state.land50GeoJson).not.toBeNull();
-    expect(state.countries110GeoJson).not.toBeNull();
-    expect(state.countriesGeoJson).toBeNull();
+    expect(state.geoData?.detailed).toBeNull();
+    expect(state.geoData?.lightweight?.land).not.toBeNull();
+
+    // The detailed map falls back to the lightweight layers.
+    expect(
+      selectMapLayers(state.geoData, true).land,
+    ).toBe(state.geoData?.lightweight?.land);
   });
 
-  it('marks the status as error when every dataset fails', async () => {
+  it('marks the status as error when both files fail', async () => {
     vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('network down')));
     await useAppStore.getState().loadGeoData();
     const state = useAppStore.getState();
     expect(state.geoDataStatus).toBe('error');
     expect(state.geoDataError).toBeTruthy();
-    expect(state.geoJsonData).toBeNull();
-    expect(state.land50GeoJson).toBeNull();
-    expect(state.countriesGeoJson).toBeNull();
-    expect(state.countries110GeoJson).toBeNull();
+    expect(state.geoData).toEqual({ detailed: null, lightweight: null });
+  });
+
+  it('treats a file without any land as a failed load', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue(okResponse(countriesOnlyTopology)),
+    );
+    await useAppStore.getState().loadGeoData();
+    const state = useAppStore.getState();
+    expect(state.geoDataStatus).toBe('error');
+    expect(state.geoDataError).toBeTruthy();
   });
 
   it('does not start a second load while one is in flight', async () => {
@@ -254,17 +289,17 @@ describe('useAppStore', () => {
     const second = useAppStore.getState().loadGeoData();
     await Promise.all([first, second]);
 
-    expect(fetchMock).toHaveBeenCalledTimes(4);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
     expect(useAppStore.getState().geoDataStatus).toBe('ready');
   });
 
-  it('does not reload an already ready dataset', async () => {
+  it('does not reload already loaded data', async () => {
     const fetchMock = vi.fn().mockResolvedValue(okResponse());
     vi.stubGlobal('fetch', fetchMock);
 
     await useAppStore.getState().loadGeoData();
     await useAppStore.getState().loadGeoData();
-    expect(fetchMock).toHaveBeenCalledTimes(4);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
   it('allows a retry after an error', async () => {

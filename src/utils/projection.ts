@@ -1,0 +1,247 @@
+// The single place where (family × distortion) becomes a D3 projection, plus
+// the finite region the 2D map is fitted to.
+
+import * as d3Geo from 'd3-geo';
+import type { GeoConicProjection, GeoProjection } from 'd3-geo';
+import type { Polygon } from 'geojson';
+import { geoCylindricalEqualArea } from 'd3-geo-projection';
+import type { ProjectionParams } from '../domain/projection';
+import {
+  AZIMUTHAL_FIT_CAP_DEG,
+  CLIP_LAT,
+  CONE_MAX_PARALLEL,
+  CONIC_FIT_SPAN_DEG,
+  CYLINDER_MAX_PARALLEL,
+  FIT_MARGIN,
+  MAP_SCALE,
+  VIEW_CENTER_X,
+  VIEW_CENTER_Y,
+  clamp,
+  degToRad,
+  radToDeg,
+} from '../constants/geometry';
+import { isConicCylinderLimit } from './sphereGeometry';
+
+// d3's raw stereographic formula is half-scale at the tangent point
+// (x ≈ λ/2 for small λ). All other models used here have unit local scale at
+// their reference point, so stereographic needs a factor of 2 to make
+// MAP_SCALE mean the same thing everywhere. The 3D rays and the area-distortion
+// metric both rely on that convention.
+const STEREOGRAPHIC_SCALE_FACTOR = 2;
+
+// φ₀ is the standard parallel of a normal cylindrical projection. The sign is
+// irrelevant because a normal cylinder is symmetric about the equator.
+function cylindricalParallelDeg(phiOrigin: number): number {
+  return Math.min(Math.abs(phiOrigin), CYLINDER_MAX_PARALLEL);
+}
+
+// A normal conic projection keeps the sign of φ₀: negative values produce a
+// southern cone. Near the pole the parallel is clamped to keep the map finite.
+function conicParallelDeg(phiOrigin: number): number {
+  const sign = phiOrigin < 0 ? -1 : 1;
+  return sign * Math.min(Math.abs(phiOrigin), CONE_MAX_PARALLEL);
+}
+
+// Equirectangular raw projection with a secant cylinder: the horizontal scale
+// is cos(φ₀) at the standard parallel, the vertical scale stays 1. At φ₀ = 0
+// this is exactly d3.geoEquirectangular().
+function makeEquirectangular(parallelDeg: number): GeoProjection {
+  const cosParallel = Math.cos(degToRad(parallelDeg));
+  return d3Geo.geoProjection((lambda: number, phi: number): [number, number] => [
+    lambda * cosParallel,
+    phi,
+  ]);
+}
+
+// Cylindrical family, and the cylinder limit of the conic family.
+function makeCylindricalProjection(
+  distortion: ProjectionParams['distortion'],
+  phiOrigin: number,
+): GeoProjection {
+  const parallel = cylindricalParallelDeg(phiOrigin);
+
+  if (distortion === 'conformal') {
+    // A secant Mercator is a tangent Mercator scaled uniformly by cos(φ₀);
+    // its shape is unchanged, but the pixel scale stays consistent with the
+    // secant cylinder used by the 3D scene.
+    return d3Geo.geoMercator().scale(MAP_SCALE * Math.cos(degToRad(parallel)));
+  }
+  if (distortion === 'equalArea') {
+    return geoCylindricalEqualArea().parallel(parallel).scale(MAP_SCALE);
+  }
+  return makeEquirectangular(parallel).scale(MAP_SCALE);
+}
+
+/**
+ * Map (family × distortion) to a D3 projection. Cylindrical and conic
+ * projections are normal-aspect (longitude rotation only); azimuthal
+ * projections rotate latitude as well so the tangent point becomes the centre.
+ *
+ * The raw projection is normalized so its local linear scale at the natural
+ * reference point (equator / standard parallel / tangent point) is MAP_SCALE.
+ * The 2D map later fits it to the viewport; the rays and the distortion metric
+ * use the raw scale directly.
+ */
+export function getD3Projection(state: ProjectionParams): GeoProjection {
+  const { family, distortion, lambda0, phiOrigin } = state;
+
+  let projection: GeoProjection;
+
+  if (family === 'azimuthal') {
+    if (distortion === 'conformal') projection = d3Geo.geoStereographic();
+    else if (distortion === 'equalArea') projection = d3Geo.geoAzimuthalEqualArea();
+    else projection = d3Geo.geoAzimuthalEquidistant();
+
+    projection
+      .rotate([-lambda0, -phiOrigin])
+      .scale(
+        distortion === 'conformal'
+          ? MAP_SCALE * STEREOGRAPHIC_SCALE_FACTOR
+          : MAP_SCALE,
+      );
+  } else if (family === 'conic' && !isConicCylinderLimit(phiOrigin)) {
+    if (distortion === 'conformal') projection = d3Geo.geoConicConformal();
+    else if (distortion === 'equalArea') projection = d3Geo.geoConicEqualArea();
+    else projection = d3Geo.geoConicEquidistant();
+
+    const parallel = conicParallelDeg(phiOrigin);
+    projection = (projection as GeoConicProjection).parallels([
+      parallel,
+      parallel,
+    ]);
+    projection.rotate([-lambda0, 0]).scale(MAP_SCALE);
+  } else {
+    // Cylindrical family, or the exact cylinder limit of a conic projection.
+    projection = makeCylindricalProjection(distortion, phiOrigin);
+    projection.rotate([-lambda0, 0]);
+  }
+
+  return projection
+    .center([0, 0])
+    .translate([VIEW_CENTER_X, VIEW_CENTER_Y]);
+}
+
+// ---------------------------------------------------------------------------
+// Fit target
+// ---------------------------------------------------------------------------
+
+export interface LatitudeBand {
+  minLat: number;
+  maxLat: number;
+}
+
+const FIT_TARGET_LON_STEP = 5;
+const GEO_CIRCLE_PRECISION = 1;
+const INSIDE_EPSILON = 1e-9;
+
+export function fitLatitudeBand(params: ProjectionParams): LatitudeBand {
+  if (params.family === 'conic' && !isConicCylinderLimit(params.phiOrigin)) {
+    const parallel = conicParallelDeg(params.phiOrigin);
+    return {
+      minLat: Math.max(-CLIP_LAT, parallel - CONIC_FIT_SPAN_DEG),
+      maxLat: Math.min(CLIP_LAT, parallel + CONIC_FIT_SPAN_DEG),
+    };
+  }
+  return { minLat: -CLIP_LAT, maxLat: CLIP_LAT };
+}
+
+function makeLatitudeBand({ minLat, maxLat }: LatitudeBand): Polygon {
+  const top: [number, number][] = [];
+  const bottom: [number, number][] = [];
+
+  for (let lon = -180; lon <= 180; lon += FIT_TARGET_LON_STEP) {
+    top.push([lon, maxLat]);
+  }
+  for (let lon = 180; lon >= -180; lon -= FIT_TARGET_LON_STEP) {
+    bottom.push([lon, minLat]);
+  }
+
+  return {
+    type: 'Polygon',
+    coordinates: [[...top, ...bottom, [-180, maxLat]]],
+  };
+}
+
+/**
+ * The object used to size the 2D map. A full sphere is infinite for Mercator
+ * (poles), normal conic conformal (far pole) and stereographic (antipode), so
+ * every family gets a finite, useful fit region:
+ * - cylindrical: the ±85° latitude band;
+ * - conic: a band centred on the signed standard parallel;
+ * - azimuthal: a 100° spherical cap around the tangent point.
+ */
+export function makeFitTarget(params: ProjectionParams): Polygon {
+  if (params.family === 'azimuthal') {
+    return d3Geo
+      .geoCircle()
+      .center([params.lambda0, params.phiOrigin])
+      .radius(AZIMUTHAL_FIT_CAP_DEG)
+      .precision(GEO_CIRCLE_PRECISION)();
+  }
+
+  return makeLatitudeBand(fitLatitudeBand(params));
+}
+
+function angularDistanceDeg(
+  lon1: number,
+  lat1: number,
+  lon2: number,
+  lat2: number,
+): number {
+  const rad1 = degToRad(lat1);
+  const rad2 = degToRad(lat2);
+  const cos =
+    Math.sin(rad1) * Math.sin(rad2) +
+    Math.cos(rad1) * Math.cos(rad2) * Math.cos(degToRad(lon1 - lon2));
+  return radToDeg(Math.acos(clamp(cos, -1, 1)));
+}
+
+/**
+ * Whether a sample belongs to the region the map is fitted to. Uses the exact
+ * band/cap formulas rather than the polygonal approximation, so boundary rows
+ * (where distortion is largest) are included in the metric.
+ */
+export function isInsideFitTarget(
+  params: ProjectionParams,
+  lon: number,
+  lat: number,
+): boolean {
+  if (params.family === 'azimuthal') {
+    return (
+      angularDistanceDeg(lon, lat, params.lambda0, params.phiOrigin) <=
+      AZIMUTHAL_FIT_CAP_DEG + INSIDE_EPSILON
+    );
+  }
+
+  const band = fitLatitudeBand(params);
+  return lat >= band.minLat - INSIDE_EPSILON && lat <= band.maxLat + INSIDE_EPSILON;
+}
+
+/**
+ * Fit a configured projection so `target` fills the viewport with a uniform
+ * margin. `fitExtent` mutates the projection's scale and translate and returns
+ * it, which is why the 2D map never uses the raw MAP_SCALE/VIEW_CENTER values.
+ */
+export function fitProjectionToView(
+  projection: GeoProjection,
+  width: number,
+  height: number,
+  target: Polygon,
+  margin = FIT_MARGIN,
+): GeoProjection {
+  const safeWidth = Number.isFinite(width) ? Math.max(width, 1) : 1;
+  const safeHeight = Number.isFinite(height) ? Math.max(height, 1) : 1;
+  const maxMargin = Math.max(0, Math.min(safeWidth, safeHeight) / 2 - 1);
+  const safeMargin = Number.isFinite(margin)
+    ? clamp(margin, 0, maxMargin)
+    : 0;
+
+  projection.fitExtent(
+    [
+      [safeMargin, safeMargin],
+      [safeWidth - safeMargin, safeHeight - safeMargin],
+    ],
+    target,
+  );
+  return projection;
+}

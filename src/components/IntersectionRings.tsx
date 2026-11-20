@@ -1,8 +1,8 @@
 import { useMemo } from 'react';
 import { Line } from '@react-three/drei';
 import { NEON_WHITE } from '../constants/designTokens';
-import { computeAuxSphereIntersections } from '../utils/auxSurfaceGeometry';
-import type { ProjectionParams } from '../store/useAppStore';
+import { computeAuxSphereIntersections } from '../utils/auxSurface';
+import type { ProjectionParams } from '../domain/projection';
 
 // Hollow white neon rings marking where the auxiliary surface actually meets
 // the globe: 0, 1 or 2 circles for a cylinder/cone, or a small marker at the

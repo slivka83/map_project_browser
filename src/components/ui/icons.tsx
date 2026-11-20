@@ -1,4 +1,4 @@
-import type { ProjectionFamily } from '../../store/useAppStore';
+import type { ProjectionFamily } from '../../domain/projection';
 
 export function FamilyIcon({ family }: { family: ProjectionFamily }) {
   if (family === 'cylindrical') {

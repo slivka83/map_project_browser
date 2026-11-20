@@ -1,73 +1,19 @@
 import { useState } from 'react';
-import { useAppStore, type DistortionModel } from '../store/useAppStore';
+import { useAppStore } from '../store/useAppStore';
 import { useProjectionParams } from '../store/selectors';
+import {
+  NUMERIC_PARAM_RANGES,
+  type DistortionModel,
+} from '../domain/projection';
 import EpsgCatalog from './EpsgCatalog';
 import Dropdown from './Dropdown';
+import Slider from './ui/Slider';
 import { FamilyIcon, EpsgIcon, ResetIcon } from './ui/icons';
 import { labelClass, activeTab, inactiveTab, iconBtn } from './ui/styles';
 import { FAMILY_OPTIONS, DISTORTION_OPTIONS } from './ui/labels';
 
 const familyButton =
   'relative flex h-9 w-[54px] items-center justify-center transition';
-
-function Slider({
-  label,
-  value,
-  min,
-  max,
-  step,
-  onChange,
-  format = (v: number) => String(v),
-  title,
-}: {
-  label: string;
-  value: number;
-  min: number;
-  max: number;
-  step: number;
-  onChange: (value: number) => void;
-  format?: (value: number) => string;
-  title?: string;
-}) {
-  return (
-    <div className="flex items-center gap-[12px]">
-      <span title={title} className={`${labelClass} w-40 shrink-0`}>
-        {label}
-      </span>
-      <div className="flex flex-1 items-center gap-[4px]">
-        <input
-          type="range"
-          min={min}
-          max={max}
-          step={step}
-          value={value}
-          aria-label={label}
-          onChange={(event) => onChange(Number(event.target.value))}
-          className="h-1 flex-1 accent-neon-blue"
-        />
-        <span className="w-10 shrink-0 text-right text-[12px] text-neon-blue">
-          {format(value)}
-        </span>
-      </div>
-    </div>
-  );
-}
-
-function DistortionSelect({
-  value,
-  onChange,
-}: {
-  value: DistortionModel;
-  onChange: (value: DistortionModel) => void;
-}) {
-  return (
-    <Dropdown<DistortionModel>
-      value={value}
-      options={DISTORTION_OPTIONS}
-      onChange={onChange}
-    />
-  );
-}
 
 export default function ControlPanel() {
   const [catalogOpen, setCatalogOpen] = useState(false);
@@ -123,24 +69,24 @@ export default function ControlPanel() {
 
       <div className="mt-3 flex items-center gap-[12px]">
         <span className={`${labelClass} w-40 shrink-0`}>Матмодель</span>
-        <DistortionSelect value={distortion} onChange={setDistortion} />
+        <Dropdown<DistortionModel>
+          value={distortion}
+          options={DISTORTION_OPTIONS}
+          onChange={setDistortion}
+        />
       </div>
 
       <Slider
         label="Центральный меридиан"
         value={lambda0}
-        min={-180}
-        max={180}
-        step={1}
+        {...NUMERIC_PARAM_RANGES.lambda0}
         onChange={(value) => setParam('lambda0', value)}
         format={(value) => `${value}°`}
       />
       <Slider
         label="Широта начала отсчёта"
         value={phiOrigin}
-        min={-90}
-        max={90}
-        step={1}
+        {...NUMERIC_PARAM_RANGES.phiOrigin}
         onChange={(value) => setParam('phiOrigin', value)}
         format={(value) => `${value}°`}
         title="Цилиндрическая: стандартная параллель ±φ (знак не важен). Коническая: знаковый конус (отрицательное значение — южный; при |φ| < 10° — цилиндрический предел). Азимутальная: широта точки касания."
@@ -148,9 +94,7 @@ export default function ControlPanel() {
       <Slider
         label="Масштаб фигуры"
         value={scaleFactor}
-        min={0.9}
-        max={1.1}
-        step={0.01}
+        {...NUMERIC_PARAM_RANGES.scaleFactor}
         onChange={(value) => setParam('scaleFactor', value)}
         format={(value) => value.toFixed(2)}
         title="Погружение вспомогательной фигуры. Влияет только на 3D-сцену, не на математику 2D-карты."

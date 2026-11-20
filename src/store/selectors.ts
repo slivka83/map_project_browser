@@ -1,7 +1,9 @@
 import { useShallow } from 'zustand/react/shallow';
 import type { FeatureCollection } from 'geojson';
 import { useAppStore } from './useAppStore';
-import type { ProjectionParams } from './useAppStore';
+import type { ProjectionParams } from '../domain/projection';
+import { selectGlobeLand } from '../domain/geoData';
+import type { GeoData } from '../domain/geoData';
 
 // Memoized selector returning the projection-parameter slice as a single object,
 // so 3D/2D consumers can read it without subscribing to every individual field.
@@ -30,19 +32,9 @@ export const useMapProjectionParams = (): MapProjectionParams =>
     })),
   );
 
-export interface GeoData {
-  geoJsonData: FeatureCollection | null;
-  land50GeoJson: FeatureCollection | null;
-  countriesGeoJson: FeatureCollection | null;
-  countries110GeoJson: FeatureCollection | null;
-}
+export const useGeoData = (): GeoData | null =>
+  useAppStore((s) => s.geoData);
 
-export const useGeoData = (): GeoData =>
-  useAppStore(
-    useShallow((s): GeoData => ({
-      geoJsonData: s.geoJsonData,
-      land50GeoJson: s.land50GeoJson,
-      countriesGeoJson: s.countriesGeoJson,
-      countries110GeoJson: s.countries110GeoJson,
-    })),
-  );
+/** Land layer for the 3D globe (lightweight first, detailed fallback). */
+export const useGlobeLand = (): FeatureCollection | null =>
+  useAppStore((s) => selectGlobeLand(s.geoData));

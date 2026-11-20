@@ -1,26 +1,114 @@
 import { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { EPSG_PRESETS } from '../constants/epsgPresets';
-import type { ProjectionParams } from '../store/useAppStore';
+import type { EpsgEntry } from '../constants/epsgPresets';
+import type { ProjectionParams } from '../domain/projection';
 import Dropdown from './Dropdown';
 import { DISTORTION_LABEL } from './ui/labels';
 
-type Col = 'code' | 'method' | 'distortion' | 'name' | 'units';
-type ColKind = 'text' | 'select';
+type FilterKey = 'code' | 'method' | 'distortion' | 'name' | 'units';
+type ColumnKind = 'text' | 'select';
 
-interface ColDef {
-  key: Col;
+interface Column {
+  key: FilterKey;
   label: string;
-  kind: ColKind;
+  kind: ColumnKind;
+  className: string;
 }
 
-const COLS: ColDef[] = [
-  { key: 'code', label: 'EPSG-код', kind: 'text' },
-  { key: 'method', label: 'Метод', kind: 'select' },
-  { key: 'distortion', label: 'Матмодель', kind: 'select' },
-  { key: 'name', label: 'Название', kind: 'text' },
-  { key: 'units', label: 'Единицы', kind: 'select' },
+const COLUMNS: Column[] = [
+  { key: 'code', label: 'EPSG-код', kind: 'text', className: 'w-[136px]' },
+  { key: 'method', label: 'Метод', kind: 'select', className: 'w-[156px]' },
+  {
+    key: 'distortion',
+    label: 'Матмодель',
+    kind: 'select',
+    className: 'w-[150px]',
+  },
+  { key: 'name', label: 'Название', kind: 'text', className: '' },
+  { key: 'units', label: 'Единицы', kind: 'select', className: 'w-[86px]' },
 ];
+
+type Filters = Record<FilterKey, string>;
+
+const EMPTY_FILTERS: Filters = {
+  code: '',
+  method: '',
+  distortion: '',
+  name: '',
+  units: '',
+};
+
+function unique(values: string[]): string[] {
+  return Array.from(new Set(values));
+}
+
+const FILTER_OPTIONS: Record<'method' | 'distortion' | 'units', string[]> = {
+  method: unique(EPSG_PRESETS.map((entry) => entry.method)),
+  distortion: unique(
+    EPSG_PRESETS.map((entry) => DISTORTION_LABEL[entry.params.distortion]),
+  ),
+  units: unique(EPSG_PRESETS.map((entry) => entry.units)),
+};
+
+function optionsFor(key: FilterKey): string[] {
+  if (key === 'method' || key === 'distortion' || key === 'units') {
+    return FILTER_OPTIONS[key];
+  }
+  return [];
+}
+
+function matchesFilters(entry: EpsgEntry, filters: Filters): boolean {
+  const code = filters.code.trim().toLowerCase();
+  const name = filters.name.trim().toLowerCase();
+
+  if (code && !entry.code.toLowerCase().includes(code)) return false;
+  if (name && !entry.name.toLowerCase().includes(name)) return false;
+  if (filters.method && entry.method !== filters.method) return false;
+  if (
+    filters.distortion &&
+    DISTORTION_LABEL[entry.params.distortion] !== filters.distortion
+  ) {
+    return false;
+  }
+  if (filters.units && entry.units !== filters.units) return false;
+  return true;
+}
+
+function SearchIcon() {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      width="12"
+      height="12"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      aria-hidden="true"
+      className="shrink-0 opacity-70"
+    >
+      <circle cx="11" cy="11" r="7" />
+      <path d="M21 21l-4.3-4.3" />
+    </svg>
+  );
+}
+
+function ChevronIcon() {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      width="16"
+      height="16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      aria-hidden="true"
+      className="shrink-0 opacity-70"
+    >
+      <path d="M6 9l6 6 6-6" />
+    </svg>
+  );
+}
 
 interface Props {
   onClose: () => void;
@@ -28,12 +116,8 @@ interface Props {
 }
 
 export default function EpsgCatalog({ onClose, applyPreset }: Props) {
-  const [active, setActive] = useState<Col | null>(null);
-  const [codeQuery, setCodeQuery] = useState('');
-  const [nameQuery, setNameQuery] = useState('');
-  const [methodFilter, setMethodFilter] = useState('');
-  const [distortionFilter, setDistortionFilter] = useState('');
-  const [unitFilter, setUnitFilter] = useState('');
+  const [active, setActive] = useState<FilterKey | null>(null);
+  const [filters, setFilters] = useState<Filters>(EMPTY_FILTERS);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -43,67 +127,16 @@ export default function EpsgCatalog({ onClose, applyPreset }: Props) {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [onClose]);
 
-  const methodOptions = useMemo(
-    () => Array.from(new Set(EPSG_PRESETS.map((entry) => entry.method))),
-    [],
-  );
-  const distortionOptions = useMemo(
-    () =>
-      Array.from(
-        new Set(EPSG_PRESETS.map((entry) => DISTORTION_LABEL[entry.params.distortion])),
-      ),
-    [],
-  );
-  const unitOptions = useMemo(
-    () => Array.from(new Set(EPSG_PRESETS.map((entry) => entry.units))),
-    [],
-  );
-
   const rows = useMemo(
-    () =>
-      EPSG_PRESETS.filter((entry) => {
-        if (codeQuery && !entry.code.toLowerCase().includes(codeQuery.toLowerCase())) {
-          return false;
-        }
-        if (nameQuery && !entry.name.toLowerCase().includes(nameQuery.toLowerCase())) {
-          return false;
-        }
-        if (methodFilter && entry.method !== methodFilter) return false;
-        if (
-          distortionFilter &&
-          DISTORTION_LABEL[entry.params.distortion] !== distortionFilter
-        ) {
-          return false;
-        }
-        if (unitFilter && entry.units !== unitFilter) return false;
-        return true;
-      }),
-    [codeQuery, nameQuery, methodFilter, distortionFilter, unitFilter],
+    () => EPSG_PRESETS.filter((entry) => matchesFilters(entry, filters)),
+    [filters],
   );
 
-  const filterValue = (column: Col): string => {
-    if (column === 'code') return codeQuery;
-    if (column === 'name') return nameQuery;
-    if (column === 'method') return methodFilter;
-    if (column === 'distortion') return distortionFilter;
-    return unitFilter;
+  const setFilter = (key: FilterKey, value: string) => {
+    setFilters((previous) => ({ ...previous, [key]: value }));
   };
 
-  const setFilterValue = (column: Col, value: string): void => {
-    if (column === 'code') setCodeQuery(value);
-    else if (column === 'name') setNameQuery(value);
-    else if (column === 'method') setMethodFilter(value);
-    else if (column === 'distortion') setDistortionFilter(value);
-    else setUnitFilter(value);
-  };
-
-  const optionsFor = (column: Col): string[] => {
-    if (column === 'method') return methodOptions;
-    if (column === 'distortion') return distortionOptions;
-    return unitOptions;
-  };
-
-  const apply = (entry: (typeof EPSG_PRESETS)[number]) => {
+  const apply = (entry: EpsgEntry) => {
     applyPreset(entry.params);
     onClose();
   };
@@ -137,31 +170,32 @@ export default function EpsgCatalog({ onClose, applyPreset }: Props) {
         <p className="mb-3 text-[11px] leading-snug text-white/40">
           Показаны системы координат, которые аппроксимируются поддерживаемыми
           моделями. «≈» — исходная проекция имеет детали (например, две
-          стандартные параллели), которые здесь аппроксимируются одной
-          ближайшей.
+          стандартные параллели или стандартную параллель полярной
+          стереографической), которые здесь заменены ближайшей моделью.
         </p>
 
         <div className="min-h-0 flex-1 overflow-auto">
           <table className="w-full table-fixed border-collapse text-sm">
             <colgroup>
-              <col className="w-[136px]" />
-              <col className="w-[156px]" />
-              <col className="w-[150px]" />
-              <col />
-              <col className="w-[86px]" />
+              {COLUMNS.map((column) => (
+                <col key={column.key} className={column.className} />
+              ))}
             </colgroup>
             <thead className="sticky top-0 z-10 bg-panel-bg text-left text-xs uppercase tracking-wider text-neon-blue/80">
               <tr>
-                {COLS.map((column) => (
-                  <th key={column.key} className="whitespace-nowrap px-2 py-2 align-middle">
+                {COLUMNS.map((column) => (
+                  <th
+                    key={column.key}
+                    className="whitespace-nowrap px-2 py-2 align-middle"
+                  >
                     <div className="flex h-7 items-center">
                       {active === column.key ? (
                         column.kind === 'text' ? (
                           <input
                             autoFocus
-                            value={filterValue(column.key)}
+                            value={filters[column.key]}
                             onChange={(event) =>
-                              setFilterValue(column.key, event.target.value)
+                              setFilter(column.key, event.target.value)
                             }
                             onBlur={() => setActive(null)}
                             placeholder={column.label}
@@ -171,13 +205,13 @@ export default function EpsgCatalog({ onClose, applyPreset }: Props) {
                           <Dropdown
                             variant="inline"
                             initialOpen
-                            value={filterValue(column.key)}
+                            value={filters[column.key]}
                             options={optionsFor(column.key).map((option) => ({
                               value: option,
                               label: option,
                             }))}
                             allLabel="Все"
-                            onChange={(value) => setFilterValue(column.key, value)}
+                            onChange={(value) => setFilter(column.key, value)}
                             onClose={() => setActive(null)}
                           />
                         )
@@ -190,37 +224,14 @@ export default function EpsgCatalog({ onClose, applyPreset }: Props) {
                             )
                           }
                           className={`flex h-full w-full items-center gap-1 normal-case transition hover:text-neon-blue ${
-                            filterValue(column.key) ? 'text-neon-blue' : ''
+                            filters[column.key] ? 'text-neon-blue' : ''
                           }`}
                         >
                           {column.label}
                           {column.kind === 'text' ? (
-                            <svg
-                              viewBox="0 0 24 24"
-                              width="12"
-                              height="12"
-                              fill="none"
-                              stroke="currentColor"
-                              strokeWidth="2"
-                              aria-hidden="true"
-                              className="shrink-0 opacity-70"
-                            >
-                              <circle cx="11" cy="11" r="7" />
-                              <path d="M21 21l-4.3-4.3" />
-                            </svg>
+                            <SearchIcon />
                           ) : (
-                            <svg
-                              viewBox="0 0 24 24"
-                              width="16"
-                              height="16"
-                              fill="none"
-                              stroke="currentColor"
-                              strokeWidth="2"
-                              aria-hidden="true"
-                              className="shrink-0 opacity-70"
-                            >
-                              <path d="M6 9l6 6 6-6" />
-                            </svg>
+                            <ChevronIcon />
                           )}
                         </button>
                       )}
@@ -250,7 +261,7 @@ export default function EpsgCatalog({ onClose, applyPreset }: Props) {
                     {entry.method}
                     {entry.approx && (
                       <span
-                        title="Аппроксимация: в исходной проекции две стандартные параллели"
+                        title="Аппроксимация: параметры исходной проекции заменены ближайшей поддерживаемой моделью"
                         className="ml-1 text-neon-orange/80"
                       >
                         ≈

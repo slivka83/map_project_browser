@@ -1,5 +1,5 @@
 // Pure spherical / developable-surface geometry shared by the projection
-// mapper and the 3D scene. No Three.js and no React here, so every formula is
+// maths and the 3D scene. No Three.js and no React here, so every formula is
 // unit-testable in jsdom.
 
 import {
@@ -35,24 +35,6 @@ export function lonLatToVec3(lon: number, lat: number, radius = RADIUS): Vec3 {
   ];
 }
 
-export function normalize(v: Vec3): Vec3 {
-  const len = Math.hypot(v[0], v[1], v[2]);
-  if (len < 1e-12) return [0, 0, 0];
-  return [v[0] / len, v[1] / len, v[2] / len];
-}
-
-export function cross(a: Vec3, b: Vec3): Vec3 {
-  return [
-    a[1] * b[2] - a[2] * b[1],
-    a[2] * b[0] - a[0] * b[2],
-    a[0] * b[1] - a[1] * b[0],
-  ];
-}
-
-export function dot(a: Vec3, b: Vec3): number {
-  return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-}
-
 export interface TangentBasis {
   center: Vec3;
   normal: Vec3;
@@ -60,23 +42,33 @@ export interface TangentBasis {
   north: Vec3;
 }
 
-// Orthonormal east/north tangent basis at a sphere point. Shared by the
-// azimuthal tangent plane, its grid and its tangency marker.
+/**
+ * Orthonormal east/north/up tangent basis at a sphere point.
+ *
+ * Uses the analytic derivatives instead of a special case at the poles: at a
+ * pole the basis then depends on the chosen longitude, which is exactly what
+ * the azimuthal tangent plane and its ray fan need (the plane is oriented
+ * along the central meridian).
+ */
 export function computeTangentBasis(
   lon: number,
   lat: number,
   radius = RADIUS,
 ): TangentBasis {
-  const center = lonLatToVec3(lon, lat, radius);
-  const normal = normalize(center);
-  // At the poles "east" is undefined; any unit vector perpendicular to the
-  // normal works because the plane grid is rotationally symmetric.
-  const east =
-    Math.abs(normal[1]) > 0.9999
-      ? ([1, 0, 0] as Vec3)
-      : normalize(cross([0, 1, 0], normal));
-  const north = normalize(cross(normal, east));
-  return { center, normal, east, north };
+  const lonRad = degToRad(lon);
+  const latRad = degToRad(lat);
+  const sinLon = Math.sin(lonRad);
+  const cosLon = Math.cos(lonRad);
+  const sinLat = Math.sin(latRad);
+  const cosLat = Math.cos(latRad);
+
+  const normal: Vec3 = [cosLat * sinLon, sinLat, cosLat * cosLon];
+  return {
+    center: [normal[0] * radius, normal[1] * radius, normal[2] * radius],
+    normal,
+    east: [cosLon, 0, -sinLon],
+    north: [-sinLat * sinLon, cosLat, -sinLat * cosLon],
+  };
 }
 
 // A full circle of constant latitude on a surface of revolution. `lonOffset`
@@ -87,9 +79,12 @@ export function circlePoints(
   segments = RING_SEGMENTS,
   lonOffset = 0,
 ): Vec3[] {
+  const count = Number.isFinite(segments)
+    ? Math.max(1, Math.floor(segments))
+    : RING_SEGMENTS;
   const points: Vec3[] = [];
-  for (let i = 0; i <= segments; i++) {
-    const lon = lonOffset + (i / segments) * Math.PI * 2;
+  for (let i = 0; i <= count; i++) {
+    const lon = lonOffset + (i / count) * Math.PI * 2;
     points.push([radius * Math.sin(lon), y, radius * Math.cos(lon)]);
   }
   return points;
@@ -159,7 +154,8 @@ export function computeCone(
   const absPhi = Math.abs(phiOrigin);
   if (absPhi < CONE_MIN_PARALLEL) return null;
 
-  const standardParallelDeg = Math.sign(phiOrigin) * Math.min(absPhi, CONE_MAX_PARALLEL);
+  const standardParallelDeg =
+    Math.sign(phiOrigin) * Math.min(absPhi, CONE_MAX_PARALLEL);
   const standardParallelRad = degToRad(Math.abs(standardParallelDeg));
   const sign: 1 | -1 = standardParallelDeg < 0 ? -1 : 1;
   const tan = Math.tan(standardParallelRad);
@@ -200,6 +196,8 @@ export interface ConeSphereIntersection {
   radius: number;
 }
 
+const INTERSECTION_EPSILON = 1e-9;
+
 // Real circles where the (possibly shifted, truncated) cone meets the sphere.
 // 0, 1 or 2 roots of (coneRadius(y))² + y² = R² inside the cone's extent.
 export function coneSphereIntersections(
@@ -212,20 +210,25 @@ export function coneSphereIntersections(
   const B = -2 * a * t * t;
   const C = a * a * t * t - radius * radius;
   const discriminant = B * B - 4 * A * C;
-  if (discriminant < -1e-9) return [];
+  if (discriminant < -INTERSECTION_EPSILON) return [];
 
   const sqrtD = Math.sqrt(Math.max(0, discriminant));
   const roots =
-    sqrtD < 1e-9
+    sqrtD < INTERSECTION_EPSILON
       ? [-B / (2 * A)]
       : [(-B + sqrtD) / (2 * A), (-B - sqrtD) / (2 * A)];
 
   const intersections: ConeSphereIntersection[] = [];
   for (const y of roots) {
     const heightFromApex = (cone.apexY - y) * cone.sign;
-    if (heightFromApex < -1e-9 || heightFromApex > cone.height + 1e-9) continue;
+    if (
+      heightFromApex < -INTERSECTION_EPSILON ||
+      heightFromApex > cone.height + INTERSECTION_EPSILON
+    ) {
+      continue;
+    }
     const r = coneRadiusAt(cone, y);
-    if (r <= 1e-9) continue;
+    if (r <= INTERSECTION_EPSILON) continue;
     const latitudeDeg = radToDeg(Math.asin(clamp(y / radius, -1, 1)));
     intersections.push({ y, latitudeDeg, radius: r });
   }
