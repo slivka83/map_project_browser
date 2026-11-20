@@ -216,6 +216,11 @@ describe('computeCone', () => {
     if (!cone) return;
     expect(cone.standardParallelDeg).toBe(85);
   });
+
+  it('normalizes out-of-range direct inputs', () => {
+    expect(computeCone(120, 5)).toEqual(computeCone(90, 1.1));
+    expect(computeCylinder(-120, 5)).toEqual(computeCylinder(85, 1.1));
+  });
 });
 
 describe('coneRadiusAt / coneSphereIntersections', () => {
@@ -267,6 +272,29 @@ describe('coneRadiusAt / coneSphereIntersections', () => {
     const intersections = coneSphereIntersections(cone);
     expect(intersections).toHaveLength(1);
     expect(intersections[0].latitudeDeg).toBeCloseTo(-45, 6);
+  });
+
+  it('detects tangency robustly for every standard parallel', () => {
+    for (let parallel = 10; parallel <= 85; parallel++) {
+      for (const signed of [parallel, -parallel]) {
+        const cone = computeCone(signed, 1);
+        if (!cone) throw new Error('expected a cone');
+        const intersections = coneSphereIntersections(cone);
+        expect(intersections, `parallel ${signed}`).toHaveLength(1);
+        expect(
+          intersections[0].latitudeDeg,
+          `parallel ${signed}`,
+        ).toBeCloseTo(signed, 5);
+      }
+    }
+  });
+
+  it('rejects invalid sphere radii instead of returning NaN intersections', () => {
+    const cone = computeCone(45, 1);
+    if (!cone) throw new Error('expected a cone');
+    expect(coneSphereIntersections(cone, 0)).toEqual([]);
+    expect(coneSphereIntersections(cone, -1)).toEqual([]);
+    expect(coneSphereIntersections(cone, Number.NaN)).toEqual([]);
   });
 
   it('skips intersections outside the truncated cone', () => {

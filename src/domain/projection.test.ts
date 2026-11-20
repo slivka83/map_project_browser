@@ -3,6 +3,7 @@ import {
   DEFAULT_DISTORTION,
   defaultParamsForFamily,
   isDistortionModel,
+  isNumericParam,
   isProjectionFamily,
   mergeProjectionParams,
   normalizeNumericParam,
@@ -84,10 +85,48 @@ describe('projection domain', () => {
     });
   });
 
+  it('ignores undefined and non-finite patch fields instead of resetting them', () => {
+    const base = {
+      ...defaultParamsForFamily('conic'),
+      lambda0: 45,
+      phiOrigin: 30,
+      scaleFactor: 1.05,
+    };
+    expect(
+      mergeProjectionParams(base, {
+        lambda0: Number.NaN,
+        phiOrigin: Number.POSITIVE_INFINITY,
+        scaleFactor: undefined,
+      }),
+    ).toEqual(base);
+    expect(
+      mergeProjectionParams(base, {
+        family: 'unknown' as never,
+        distortion: 'unknown' as never,
+      }),
+    ).toEqual(base);
+  });
+
+  it('falls back to a valid family for runtime-invalid defaults', () => {
+    expect(defaultParamsForFamily('unknown' as never)).toEqual(
+      defaultParamsForFamily('cylindrical'),
+    );
+  });
+
   it('recognizes valid families and distortions', () => {
     expect(isProjectionFamily('cylindrical')).toBe(true);
     expect(isProjectionFamily('other')).toBe(false);
+    expect(isProjectionFamily(null)).toBe(false);
     expect(isDistortionModel('equalArea')).toBe(true);
     expect(isDistortionModel('other')).toBe(false);
+    expect(isDistortionModel(42)).toBe(false);
+  });
+
+  it('recognizes numeric parameter keys', () => {
+    expect(isNumericParam('lambda0')).toBe(true);
+    expect(isNumericParam('phiOrigin')).toBe(true);
+    expect(isNumericParam('scaleFactor')).toBe(true);
+    expect(isNumericParam('family')).toBe(false);
+    expect(isNumericParam(undefined)).toBe(false);
   });
 });

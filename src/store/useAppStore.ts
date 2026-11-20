@@ -2,6 +2,9 @@ import { create } from 'zustand';
 import {
   DEFAULT_DISTORTION,
   defaultParamsForFamily,
+  isDistortionModel,
+  isNumericParam,
+  isProjectionFamily,
   mergeProjectionParams,
   normalizeNumericParam,
 } from '../domain/projection';
@@ -16,10 +19,7 @@ import {
   hasGeoLand,
   loadAllGeoData,
 } from '../domain/geoData';
-import type {
-  GeoData,
-  GeoDataStatus,
-} from '../domain/geoData';
+import type { GeoData, GeoDataStatus } from '../domain/geoData';
 
 export type {
   DistortionModel,
@@ -54,6 +54,10 @@ export interface AppState extends ProjectionParams {
   applyPreset: (preset: Partial<ProjectionParams>) => void;
 }
 
+// Concurrent `loadGeoData()` calls share one request. Without this, a second
+// caller would resolve immediately while the first request is still in flight.
+let activeLoad: Promise<void> | null = null;
+
 export const useAppStore = create<AppState>((set, get) => ({
   ...defaultParamsForFamily('cylindrical'),
   showTissot: false,
@@ -64,54 +68,68 @@ export const useAppStore = create<AppState>((set, get) => ({
   geoDataError: null,
 
   setParam: (key, value) => {
+    // `setParam` is a UI action: a non-finite slider value must leave the
+    // current parameter untouched instead of resetting it to the default.
+    if (!isNumericParam(key) || !Number.isFinite(value)) return;
     const normalized = normalizeNumericParam(key, value);
-    set((state) => {
-      switch (key) {
-        case 'lambda0':
-          return state.lambda0 === normalized ? state : { lambda0: normalized };
-        case 'phiOrigin':
-          return state.phiOrigin === normalized
-            ? state
-            : { phiOrigin: normalized };
-        case 'scaleFactor':
-          return state.scaleFactor === normalized
-            ? state
-            : { scaleFactor: normalized };
-        default:
-          return state;
-      }
-    });
+    set((state) =>
+      state[key] === normalized ? state : ({ [key]: normalized } as Pick<AppState, NumericParam>),
+    );
   },
-  setDistortion: (value) => set({ distortion: value }),
+  setDistortion: (value) => {
+    if (isDistortionModel(value)) set({ distortion: value });
+  },
   setShowTissot: (value) => set({ showTissot: value }),
   setShowBorders: (value) => set({ showBorders: value }),
   setDetailedMap: (value) => set({ detailedMap: value }),
-  setFamily: (family) => set(defaultParamsForFamily(family)),
+  setFamily: (family) => {
+    if (isProjectionFamily(family)) set(defaultParamsForFamily(family));
+  },
   resetParams: () => set((state) => defaultParamsForFamily(state.family)),
   applyPreset: (preset) =>
     set((state) => mergeProjectionParams(state, preset)),
 
-  loadGeoData: async () => {
+  loadGeoData: () => {
+    if (activeLoad) return activeLoad;
+
     const state = get();
-    // React StrictMode invokes the mount effect twice; a second load is only
-    // needed after an error (or when a previous attempt loaded no land).
-    if (state.geoDataStatus === 'loading') return;
-    if (state.geoDataStatus === 'ready' && hasGeoLand(state.geoData)) return;
+    if (state.geoDataStatus === 'ready' && hasGeoLand(state.geoData)) {
+      return Promise.resolve();
+    }
+    if (state.geoDataStatus === 'loading') {
+      // A manually-seeded loading state without a shared request: nothing to
+      // wait for, and starting a second request would break idempotence.
+      return Promise.resolve();
+    }
 
     set({ geoDataStatus: 'loading', geoDataError: null });
 
-    let data: GeoData = { detailed: null, lightweight: null };
-    try {
-      ({ data } = await loadAllGeoData());
-    } catch (error) {
-      console.error('loadGeoData: unexpected failure', error);
-    }
+    const task = (async () => {
+      let data: GeoData = { detailed: null, lightweight: null };
+      try {
+        ({ data } = await loadAllGeoData());
+      } catch (error) {
+        console.error('loadGeoData: unexpected failure', error);
+      }
 
-    const hasLand = hasGeoLand(data);
-    set({
-      geoData: data,
-      geoDataStatus: hasLand ? 'ready' : 'error',
-      geoDataError: hasLand ? null : GEO_DATA_ERROR,
-    });
+      const hasLand = hasGeoLand(data);
+      set({
+        geoData: data,
+        geoDataStatus: hasLand ? 'ready' : 'error',
+        geoDataError: hasLand ? null : GEO_DATA_ERROR,
+      });
+    })();
+
+    activeLoad = task;
+    // Keep the shared promise until it settles, then allow a retry.
+    void task.then(
+      () => {
+        if (activeLoad === task) activeLoad = null;
+      },
+      () => {
+        if (activeLoad === task) activeLoad = null;
+      },
+    );
+    return task;
   },
 }));

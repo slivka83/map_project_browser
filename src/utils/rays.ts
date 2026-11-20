@@ -13,7 +13,10 @@ import {
   degToRad,
   radToDeg,
 } from '../constants/geometry';
-import type { ProjectionParams } from '../domain/projection';
+import {
+  normalizeProjectionParams,
+  type ProjectionParams,
+} from '../domain/projection';
 import { computeAuxSurfaceParams } from './auxSurface';
 import { getD3Projection } from './projection';
 import { lonLatToVec3, type Vec3 } from './sphereGeometry';
@@ -32,9 +35,11 @@ export function computeCentralMeridianRays(params: RayParams): [Vec3, Vec3][] {
     lambda0,
     phiOrigin,
     scaleFactor,
-    radius = RADIUS,
-    rayCount = RAY_COUNT,
-  } = params;
+  } = normalizeProjectionParams(params);
+  const worldRadius =
+    Number.isFinite(params.radius) && (params.radius ?? 0) > 0
+      ? (params.radius as number)
+      : RADIUS;
 
   const projection = getD3Projection({
     family,
@@ -48,7 +53,7 @@ export function computeCentralMeridianRays(params: RayParams): [Vec3, Vec3][] {
     lambda0,
     phiOrigin,
     scaleFactor,
-    radius,
+    worldRadius,
   );
 
   const project = (lat: number): Point | null => {
@@ -58,11 +63,14 @@ export function computeCentralMeridianRays(params: RayParams): [Vec3, Vec3][] {
       : null;
   };
 
-  const wpp = radius / MAP_SCALE;
+  const wpp = worldRadius / MAP_SCALE;
   const lonRad = degToRad(lambda0);
+  const requestedCount = params.rayCount;
   const count = Math.max(
     1,
-    Number.isFinite(rayCount) ? Math.floor(rayCount) : RAY_COUNT,
+    Number.isFinite(requestedCount)
+      ? Math.floor(requestedCount as number)
+      : RAY_COUNT,
   );
 
   const centerProjection = project(
@@ -87,7 +95,7 @@ export function computeCentralMeridianRays(params: RayParams): [Vec3, Vec3][] {
   for (let i = 0; i < count; i++) {
     const lat =
       count === 1 ? 0 : -RAY_LAT_MAX + (i * 2 * RAY_LAT_MAX) / (count - 1);
-    const start = lonLatToVec3(lambda0, lat, radius);
+    const start = lonLatToVec3(lambda0, lat, worldRadius);
     const projected = project(lat);
 
     let end: Vec3;
@@ -127,7 +135,9 @@ export function computeCentralMeridianRays(params: RayParams): [Vec3, Vec3][] {
         yMin,
         yMax,
       );
-      const r = Math.abs(surface.apexY - y) * Math.tan(surface.standardParallelRad);
+      const r =
+        Math.abs(surface.apexY - y) *
+        Math.tan(surface.standardParallelRad);
       end = [r * Math.sin(lonRad), y, r * Math.cos(lonRad)];
     }
 

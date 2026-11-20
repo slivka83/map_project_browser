@@ -292,6 +292,46 @@ describe('computeCentralMeridianRays', () => {
     }
   });
 
+  it('normalizes out-of-range direct inputs', () => {
+    const clamped = computeCentralMeridianRays({
+      ...base,
+      family: 'conic',
+      distortion: 'conformal',
+      lambda0: 300,
+      phiOrigin: -120,
+      scaleFactor: 5,
+    });
+    const expected = computeCentralMeridianRays({
+      ...base,
+      family: 'conic',
+      distortion: 'conformal',
+      lambda0: 180,
+      phiOrigin: -90,
+      scaleFactor: 1.1,
+    });
+    expect(clamped).toEqual(expected);
+  });
+
+  it('falls back to a sensible ray count and radius for invalid extras', () => {
+    const rays = computeCentralMeridianRays({
+      ...base,
+      radius: Number.NaN,
+      rayCount: Number.NaN,
+    });
+    expect(rays).toHaveLength(RAY_COUNT);
+    for (const [start] of rays) {
+      closeTo(Math.hypot(start[0], start[1], start[2]), RADIUS, 1e-9);
+    }
+
+    const zeroRadius = computeCentralMeridianRays({
+      ...base,
+      radius: 0,
+      rayCount: -3,
+    });
+    expect(zeroRadius).toHaveLength(1);
+    closeTo(Math.hypot(zeroRadius[0][0][0], zeroRadius[0][0][1], zeroRadius[0][0][2]), RADIUS, 1e-9);
+  });
+
   it('starts rays on the globe surface, not on a light source', () => {
     const rays = computeCentralMeridianRays({ ...base, family: 'conic', phiOrigin: 45 });
     for (const [start] of rays) {

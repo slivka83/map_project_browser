@@ -3,8 +3,9 @@ import * as THREE from 'three';
 import { Line } from '@react-three/drei';
 import { BG, NEON_BLUE } from '../constants/designTokens';
 import { GLOBE_INFLATE, RADIUS } from '../constants/geometry';
+import { collectGeoLines } from '../utils/geoLines';
 import { lonLatToVec3, type Vec3 } from '../utils/sphereGeometry';
-import type { FeatureCollection, Geometry } from 'geojson';
+import type { FeatureCollection } from 'geojson';
 
 function GlobeShell() {
   return (
@@ -24,7 +25,8 @@ function GlobeShell() {
 function Graticule() {
   const lines = useMemo<Vec3[][]>(() => {
     const result: Vec3[][] = [];
-    for (let lon = -180; lon <= 180; lon += 30) {
+    // -180 and +180 are the same meridian; stop before the duplicate.
+    for (let lon = -180; lon < 180; lon += 30) {
       const points: Vec3[] = [];
       for (let lat = -90; lat <= 90; lat += 3) {
         points.push(lonLatToVec3(lon, lat));
@@ -57,43 +59,41 @@ function Graticule() {
   );
 }
 
+// One LineSegments2 object for every coastline edge: the 110m land layer has
+// hundreds of rings, and one draw call keeps the scene cheap.
 function Coastlines({ geoJson }: { geoJson: FeatureCollection }) {
-  const rings = useMemo<Vec3[][]>(() => {
-    const result: Vec3[][] = [];
-    const collect = (geometry: Geometry) => {
-      const addRing = (ring: number[][]) =>
-        result.push(
-          ring.map(([lon, lat]) =>
-            lonLatToVec3(lon, lat, RADIUS * GLOBE_INFLATE),
-          ),
+  const segments = useMemo<Vec3[]>(() => {
+    const result: Vec3[] = [];
+    for (const line of collectGeoLines(geoJson)) {
+      let previous = lonLatToVec3(
+        line[0][0],
+        line[0][1],
+        RADIUS * GLOBE_INFLATE,
+      );
+      for (let i = 1; i < line.length; i++) {
+        const next = lonLatToVec3(
+          line[i][0],
+          line[i][1],
+          RADIUS * GLOBE_INFLATE,
         );
-
-      if (geometry.type === 'Polygon') {
-        geometry.coordinates.forEach(addRing);
-      } else if (geometry.type === 'MultiPolygon') {
-        geometry.coordinates.forEach((polygon) => polygon.forEach(addRing));
+        result.push(previous, next);
+        previous = next;
       }
-    };
-
-    for (const feature of geoJson.features) {
-      if (feature.geometry) collect(feature.geometry);
     }
     return result;
   }, [geoJson]);
 
+  if (segments.length === 0) return null;
+
   return (
-    <group>
-      {rings.map((points, index) => (
-        <Line
-          key={index}
-          points={points}
-          color={NEON_BLUE}
-          lineWidth={1}
-          transparent
-          opacity={0.95}
-        />
-      ))}
-    </group>
+    <Line
+      segments
+      points={segments}
+      color={NEON_BLUE}
+      lineWidth={1}
+      transparent
+      opacity={0.95}
+    />
   );
 }
 

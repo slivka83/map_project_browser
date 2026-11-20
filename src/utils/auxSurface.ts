@@ -8,7 +8,12 @@ import {
   RADIUS,
   RING_SEGMENTS,
   degToRad,
+  radToDeg,
 } from '../constants/geometry';
+import {
+  isProjectionFamily,
+  normalizeNumericParam,
+} from '../domain/projection';
 import type { ProjectionFamily } from '../domain/projection';
 import {
   circlePoints,
@@ -16,6 +21,7 @@ import {
   computeCylinder,
   computeTangentBasis,
   coneSphereIntersections,
+  type ConeParams,
   type Vec3,
 } from './sphereGeometry';
 
@@ -71,13 +77,19 @@ export function computeAuxSurfaceParams(
   scaleFactor: number,
   radius = RADIUS,
 ): AuxSurfaceParams {
-  const meridianOffset = degToRad(lambda0);
+  const safeFamily = isProjectionFamily(family) ? family : 'cylindrical';
+  const safeLambda0 = normalizeNumericParam('lambda0', lambda0);
+  const safePhiOrigin = normalizeNumericParam('phiOrigin', phiOrigin);
+  const safeScaleFactor = normalizeNumericParam('scaleFactor', scaleFactor);
+  const sphereRadius =
+    Number.isFinite(radius) && radius > 0 ? radius : RADIUS;
+  const meridianOffset = degToRad(safeLambda0);
 
-  if (family === 'azimuthal') {
+  if (safeFamily === 'azimuthal') {
     const { center, normal, east, north } = computeTangentBasis(
-      lambda0,
-      phiOrigin,
-      radius,
+      safeLambda0,
+      safePhiOrigin,
+      sphereRadius,
     );
     return {
       kind: 'plane',
@@ -85,12 +97,12 @@ export function computeAuxSurfaceParams(
       normal,
       east,
       north,
-      size: AUX_LENGTH * radius * scaleFactor,
+      size: AUX_LENGTH * sphereRadius * safeScaleFactor,
     };
   }
 
-  if (family === 'conic') {
-    const cone = computeCone(phiOrigin, scaleFactor, radius);
+  if (safeFamily === 'conic') {
+    const cone = computeCone(safePhiOrigin, safeScaleFactor, sphereRadius);
     if (cone) {
       return {
         kind: 'cone',
@@ -106,7 +118,12 @@ export function computeAuxSurfaceParams(
     }
   }
 
-  return cylinderSurface(phiOrigin, scaleFactor, meridianOffset, radius);
+  return cylinderSurface(
+    safePhiOrigin,
+    safeScaleFactor,
+    meridianOffset,
+    sphereRadius,
+  );
 }
 
 // ---------------------------------------------------------------------------
@@ -232,9 +249,29 @@ export function computeAuxGraticule(
 // Real auxiliary-surface ↔ globe intersections
 // ---------------------------------------------------------------------------
 
+// A cone surface descriptor already contains everything the intersection
+// solver needs; only the signed degree value is derived.
+function coneParamsFromSurface(
+  surface: AuxSurfaceParams & { kind: 'cone' },
+): ConeParams {
+  return {
+    standardParallelDeg:
+      surface.sign * radToDeg(surface.standardParallelRad),
+    standardParallelRad: surface.standardParallelRad,
+    sign: surface.sign,
+    apexY: surface.apexY,
+    baseY: surface.baseY,
+    height: surface.height,
+    baseRadius: surface.baseRadius,
+    tangentY: surface.tangentY,
+  };
+}
+
 // White rings drawn where the auxiliary figure actually meets the sphere:
 // 0, 1 or 2 circles for a cylinder/cone. An azimuthal plane is always tangent,
 // so its single tangency point is marked with a small spherical cap ring.
+// Uses the same normalized surface description as the rendered wireframe, so
+// rings and surface can never disagree.
 export function computeAuxSphereIntersections(
   family: ProjectionFamily,
   lambda0: number,
@@ -242,12 +279,17 @@ export function computeAuxSphereIntersections(
   scaleFactor: number,
   radius = RADIUS,
 ): Vec3[][] {
-  if (family === 'azimuthal') {
-    const { normal, east, north } = computeTangentBasis(
-      lambda0,
-      phiOrigin,
-      radius,
-    );
+  const surface = computeAuxSurfaceParams(
+    family,
+    lambda0,
+    phiOrigin,
+    scaleFactor,
+    radius,
+  );
+  const sphereRadius =
+    Number.isFinite(radius) && radius > 0 ? radius : RADIUS;
+
+  if (surface.kind === 'plane') {
     const alpha = degToRad(AZIMUTHAL_POINT_DEG);
     const cosA = Math.cos(alpha);
     const sinA = Math.sin(alpha);
@@ -257,30 +299,41 @@ export function computeAuxSphereIntersections(
       const c = Math.cos(angle) * sinA;
       const s = Math.sin(angle) * sinA;
       points.push([
-        radius * (normal[0] * cosA + east[0] * c + north[0] * s),
-        radius * (normal[1] * cosA + east[1] * c + north[1] * s),
-        radius * (normal[2] * cosA + east[2] * c + north[2] * s),
+        sphereRadius *
+          (surface.normal[0] * cosA +
+            surface.east[0] * c +
+            surface.north[0] * s),
+        sphereRadius *
+          (surface.normal[1] * cosA +
+            surface.east[1] * c +
+            surface.north[1] * s),
+        sphereRadius *
+          (surface.normal[2] * cosA +
+            surface.east[2] * c +
+            surface.north[2] * s),
       ]);
     }
     return [points];
   }
 
-  if (family === 'conic') {
-    const cone = computeCone(phiOrigin, scaleFactor, radius);
-    if (cone) {
-      return coneSphereIntersections(cone, radius).map((intersection) =>
-        circlePoints(intersection.radius, intersection.y, RING_SEGMENTS),
-      );
-    }
+  if (surface.kind === 'cone') {
+    return coneSphereIntersections(
+      coneParamsFromSurface(surface),
+      sphereRadius,
+    ).map((intersection) =>
+      circlePoints(intersection.radius, intersection.y, RING_SEGMENTS),
+    );
   }
 
   // Cylindrical family, or the conic cylinder limit.
-  const cylinder = computeCylinder(phiOrigin, scaleFactor, radius);
-  const r = cylinder.radius;
-  const disc = radius * radius - r * r;
-  if (disc < -1e-9) return []; // cylinder encloses the sphere
-  if (disc <= 1e-9) return [circlePoints(r, 0, RING_SEGMENTS)]; // tangent
-  const y = Math.sqrt(disc);
+  const r = surface.radius;
+  const gap = sphereRadius - r;
+  const tolerance = 1e-9 * sphereRadius;
+  if (gap < -tolerance) return []; // cylinder encloses the sphere
+  if (Math.abs(gap) <= tolerance) {
+    return [circlePoints(r, 0, RING_SEGMENTS)]; // tangent
+  }
+  const y = Math.sqrt(Math.max(0, sphereRadius * sphereRadius - r * r));
   return [
     circlePoints(r, y, RING_SEGMENTS),
     circlePoints(r, -y, RING_SEGMENTS),

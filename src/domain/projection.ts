@@ -63,14 +63,26 @@ const NUMERIC_PARAM_DEFAULTS: Record<NumericParam, number> = {
 const FAMILY_SET: ReadonlySet<string> = new Set(PROJECTION_FAMILIES);
 const DISTORTION_SET: ReadonlySet<string> = new Set(DISTORTION_MODELS);
 
-export function isProjectionFamily(value: string): value is ProjectionFamily {
-  return FAMILY_SET.has(value);
+export function isProjectionFamily(value: unknown): value is ProjectionFamily {
+  return typeof value === 'string' && FAMILY_SET.has(value);
 }
 
-export function isDistortionModel(value: string): value is DistortionModel {
-  return DISTORTION_SET.has(value);
+export function isDistortionModel(value: unknown): value is DistortionModel {
+  return typeof value === 'string' && DISTORTION_SET.has(value);
 }
 
+export function isNumericParam(value: unknown): value is NumericParam {
+  return (
+    typeof value === 'string' &&
+    Object.prototype.hasOwnProperty.call(NUMERIC_PARAM_RANGES, value)
+  );
+}
+
+/**
+ * Clamp one numeric parameter to its documented range.
+ * Non-finite values fall back to the parameter's neutral default; callers that
+ * need to *ignore* an invalid input must check `Number.isFinite` first.
+ */
 export function normalizeNumericParam(key: NumericParam, value: number): number {
   if (!Number.isFinite(value)) return NUMERIC_PARAM_DEFAULTS[key];
   const { min, max } = NUMERIC_PARAM_RANGES[key];
@@ -99,19 +111,47 @@ export function normalizeProjectionParams(
 export function defaultParamsForFamily(
   family: ProjectionFamily,
 ): ProjectionParams {
+  const safeFamily = isProjectionFamily(family) ? family : 'cylindrical';
   return {
-    family,
-    distortion: DEFAULT_DISTORTION[family],
+    family: safeFamily,
+    distortion: DEFAULT_DISTORTION[safeFamily],
     lambda0: NUMERIC_PARAM_DEFAULTS.lambda0,
     phiOrigin: NUMERIC_PARAM_DEFAULTS.phiOrigin,
     scaleFactor: NUMERIC_PARAM_DEFAULTS.scaleFactor,
   };
 }
 
-/** Merge a partial preset over a base and clamp every numeric field. */
+/**
+ * Merge a partial preset over a base and clamp every numeric field.
+ *
+ * Missing/undefined fields keep the base value. Non-finite numeric fields are
+ * ignored rather than treated as a reset (a preset must never silently zero a
+ * slider), while invalid family/distortion values keep the base value too.
+ */
 export function mergeProjectionParams(
   base: ProjectionParams,
   patch: Partial<ProjectionParams>,
 ): ProjectionParams {
-  return normalizeProjectionParams({ ...base, ...patch });
+  const safePatch = patch ?? {};
+  const family = isProjectionFamily(safePatch.family)
+    ? safePatch.family
+    : base.family;
+  const distortion = isDistortionModel(safePatch.distortion)
+    ? safePatch.distortion
+    : base.distortion;
+
+  const numeric = (key: NumericParam): number => {
+    const value = safePatch[key];
+    return typeof value === 'number' && Number.isFinite(value)
+      ? value
+      : base[key];
+  };
+
+  return normalizeProjectionParams({
+    family,
+    distortion,
+    lambda0: numeric('lambda0'),
+    phiOrigin: numeric('phiOrigin'),
+    scaleFactor: numeric('scaleFactor'),
+  });
 }

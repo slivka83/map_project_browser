@@ -105,11 +105,34 @@ describe('useAppStore', () => {
     useAppStore.getState().setParam('scaleFactor', 2);
     expect(useAppStore.getState().scaleFactor).toBe(1.1);
 
+    // Non-finite input must leave the current value untouched, not reset it.
     useAppStore.getState().setParam('scaleFactor', Number.NaN);
-    expect(useAppStore.getState().scaleFactor).toBe(1);
+    expect(useAppStore.getState().scaleFactor).toBe(1.1);
 
     useAppStore.getState().setParam('lambda0', Number.POSITIVE_INFINITY);
-    expect(useAppStore.getState().lambda0).toBe(0);
+    expect(useAppStore.getState().lambda0).toBe(-180);
+
+    useAppStore.getState().setParam('lambda0', Number.NEGATIVE_INFINITY);
+    expect(useAppStore.getState().lambda0).toBe(-180);
+  });
+
+  it('ignores unknown runtime parameter keys', () => {
+    const before = useAppStore.getState();
+    useAppStore
+      .getState()
+      .setParam('unknown' as never, 42 as never);
+    expect(useAppStore.getState().lambda0).toBe(before.lambda0);
+    expect(useAppStore.getState().phiOrigin).toBe(before.phiOrigin);
+    expect(useAppStore.getState().scaleFactor).toBe(before.scaleFactor);
+  });
+
+  it('ignores invalid runtime family and distortion values', () => {
+    useAppStore.setState({ family: 'conic', distortion: 'equidistant' });
+    useAppStore.getState().setFamily('unknown' as never);
+    useAppStore.getState().setDistortion('unknown' as never);
+    const state = useAppStore.getState();
+    expect(state.family).toBe('conic');
+    expect(state.distortion).toBe('equidistant');
   });
 
   it('changes the distortion without touching the family or other params', () => {
@@ -287,6 +310,7 @@ describe('useAppStore', () => {
 
     const first = useAppStore.getState().loadGeoData();
     const second = useAppStore.getState().loadGeoData();
+    expect(second).toBe(first);
     await Promise.all([first, second]);
 
     expect(fetchMock).toHaveBeenCalledTimes(2);

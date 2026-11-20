@@ -67,6 +67,15 @@ describe('computeAreaDistortion', () => {
     }
   });
 
+  it('rejects degenerate sampling sizes', () => {
+    const projection = getD3Projection(makeParams());
+    expect(measureLocalAreaScale(projection, 0, 0, 0)).toBeNull();
+    expect(measureLocalAreaScale(projection, 0, 0, -0.1)).toBeNull();
+    expect(
+      measureLocalAreaScale(projection, 0, 0, Number.NaN),
+    ).toBeNull();
+  });
+
   it('is ~0% for equal-area projections in every family', () => {
     expect(
       computeAreaDistortion(
@@ -189,6 +198,28 @@ describe('computeAreaDistortion', () => {
       );
       expect(a).toBeCloseTo(b, 9);
     }
+  });
+
+  it('normalizes out-of-range direct inputs', () => {
+    const clamped = computeAreaDistortion(
+      makeParams({
+        family: 'azimuthal',
+        distortion: 'conformal',
+        lambda0: 300,
+        phiOrigin: -120,
+        scaleFactor: 5,
+      }),
+    );
+    const expected = computeAreaDistortion(
+      makeParams({
+        family: 'azimuthal',
+        distortion: 'conformal',
+        lambda0: 180,
+        phiOrigin: -90,
+        scaleFactor: 1.1,
+      }),
+    );
+    expect(clamped).toBeCloseTo(expected, 12);
   });
 
   it('is finite and non-negative across all combinations and clamped poles', () => {

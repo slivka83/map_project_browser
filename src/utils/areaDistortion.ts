@@ -11,12 +11,14 @@
 // metric, compression and stretching are both counted, so a secant projection
 // is at its true scale (0%) on its standard parallel.
 
-import { MAP_SCALE, degToRad } from '../constants/geometry';
-import type { ProjectionParams } from '../domain/projection';
+import { CLIP_LAT, MAP_SCALE, degToRad } from '../constants/geometry';
+import {
+  normalizeProjectionParams,
+  type ProjectionParams,
+} from '../domain/projection';
 import { getD3Projection, isInsideFitTarget } from './projection';
 
 const SAMPLE_STEP_DEG = 5;
-const SAMPLE_LAT_LIMIT = 85;
 const SAMPLE_HALF_SIZE_DEG = 0.1;
 const NOMINAL_AREA_SCALE = MAP_SCALE * MAP_SCALE;
 
@@ -49,6 +51,8 @@ export function measureLocalAreaScale(
   lat: number,
   d: number,
 ): number | null {
+  if (!Number.isFinite(d) || d <= 0) return null;
+
   const corners: (Point | null)[] = [
     projection([lon - d, lat - d]) as Point | null,
     projection([lon + d, lat - d]) as Point | null,
@@ -76,6 +80,7 @@ export function measureLocalAreaScale(
   if (projectedArea <= 0) return null;
 
   const dRad = degToRad(d);
+  // Spherical area element over the cell: cos φ · Δλ · Δφ.
   const trueArea = Math.cos(degToRad(lat)) * (2 * dRad) * (2 * dRad);
   if (!Number.isFinite(trueArea) || trueArea <= 0) return null;
 
@@ -102,18 +107,26 @@ function isNearProjectionSeam(
  * map is fitted to. Returns 0 when no valid samples are available.
  */
 export function computeAreaDistortion(params: ProjectionParams): number {
-  const projection = getD3Projection(params);
-  const skipSeam = params.family !== 'azimuthal';
+  const normalized = normalizeProjectionParams(params);
+  const projection = getD3Projection(normalized);
+  const skipSeam = normalized.family !== 'azimuthal';
 
   let numerator = 0;
   let denominator = 0;
 
-  for (let lat = -SAMPLE_LAT_LIMIT; lat <= SAMPLE_LAT_LIMIT; lat += SAMPLE_STEP_DEG) {
+  for (let lat = -CLIP_LAT; lat <= CLIP_LAT; lat += SAMPLE_STEP_DEG) {
     for (let lon = -180; lon < 180; lon += SAMPLE_STEP_DEG) {
-      if (skipSeam && isNearProjectionSeam(lon, params.lambda0, SAMPLE_HALF_SIZE_DEG)) {
+      if (
+        skipSeam &&
+        isNearProjectionSeam(
+          lon,
+          normalized.lambda0,
+          SAMPLE_HALF_SIZE_DEG,
+        )
+      ) {
         continue;
       }
-      if (!isInsideFitTarget(params, lon, lat)) continue;
+      if (!isInsideFitTarget(normalized, lon, lat)) continue;
 
       const scale = measureLocalAreaScale(
         projection,

@@ -16,6 +16,7 @@ import {
   degToRad,
   radToDeg,
 } from '../constants/geometry';
+import { normalizeNumericParam } from '../domain/projection';
 
 export type Vec3 = [number, number, number];
 
@@ -111,13 +112,18 @@ export function computeCylinder(
   radius = RADIUS,
 ): CylinderParams {
   const standardParallelDeg = Math.min(
-    Math.abs(phiOrigin),
+    Math.abs(normalizeNumericParam('phiOrigin', phiOrigin)),
     CYLINDER_MAX_PARALLEL,
   );
+  const immersion = normalizeNumericParam('scaleFactor', scaleFactor);
+  const sphereRadius =
+    Number.isFinite(radius) && radius > 0 ? radius : RADIUS;
+
   return {
     standardParallelDeg,
-    radius: radius * Math.cos(degToRad(standardParallelDeg)) * scaleFactor,
-    height: AUX_LENGTH * radius,
+    radius:
+      sphereRadius * Math.cos(degToRad(standardParallelDeg)) * immersion,
+    height: AUX_LENGTH * sphereRadius,
   };
 }
 
@@ -151,20 +157,28 @@ export function computeCone(
   scaleFactor: number,
   radius = RADIUS,
 ): ConeParams | null {
-  const absPhi = Math.abs(phiOrigin);
+  const safePhi = normalizeNumericParam('phiOrigin', phiOrigin);
+  const absPhi = Math.abs(safePhi);
   if (absPhi < CONE_MIN_PARALLEL) return null;
 
-  const standardParallelDeg =
-    Math.sign(phiOrigin) * Math.min(absPhi, CONE_MAX_PARALLEL);
+  const sphereRadius =
+    Number.isFinite(radius) && radius > 0 ? radius : RADIUS;
+  const immersion = normalizeNumericParam('scaleFactor', scaleFactor);
+  const sign: 1 | -1 = safePhi < 0 ? -1 : 1;
+  const standardParallelDeg = sign * Math.min(absPhi, CONE_MAX_PARALLEL);
   const standardParallelRad = degToRad(Math.abs(standardParallelDeg));
-  const sign: 1 | -1 = standardParallelDeg < 0 ? -1 : 1;
   const tan = Math.tan(standardParallelRad);
 
-  const shift = (scaleFactor - 1) * CONE_SHIFT_PER_SCALE * radius * sign;
-  const apexY = (sign * radius) / Math.sin(standardParallelRad) + shift;
-  const baseYBeforeTruncation = -sign * CONE_Y_BASE * radius + shift;
-  const maxHeight = (CONE_MAX_RADIUS_FACTOR * radius) / tan;
-  const height = Math.min(Math.abs(apexY - baseYBeforeTruncation), maxHeight);
+  const shift =
+    (immersion - 1) * CONE_SHIFT_PER_SCALE * sphereRadius * sign;
+  const apexY = (sign * sphereRadius) / Math.sin(standardParallelRad) + shift;
+  const baseYBeforeTruncation =
+    -sign * CONE_Y_BASE * sphereRadius + shift;
+  const maxHeight = (CONE_MAX_RADIUS_FACTOR * sphereRadius) / tan;
+  const height = Math.min(
+    Math.abs(apexY - baseYBeforeTruncation),
+    maxHeight,
+  );
   const baseY = apexY - sign * height;
 
   return {
@@ -175,7 +189,7 @@ export function computeCone(
     baseY,
     height,
     baseRadius: height * tan,
-    tangentY: sign * radius * Math.sin(standardParallelRad) + shift,
+    tangentY: sign * sphereRadius * Math.sin(standardParallelRad) + shift,
   };
 }
 
@@ -186,7 +200,7 @@ export function coneRadiusAt(cone: ConeParams, y: number): number {
 
 // True when a conic projection is represented by its cylinder limit.
 export const isConicCylinderLimit = (phiOrigin: number): boolean =>
-  Math.abs(phiOrigin) < CONE_MIN_PARALLEL;
+  Math.abs(normalizeNumericParam('phiOrigin', phiOrigin)) < CONE_MIN_PARALLEL;
 
 export interface ConeSphereIntersection {
   /** Signed axial height of the intersection circle. */
@@ -196,7 +210,19 @@ export interface ConeSphereIntersection {
   radius: number;
 }
 
-const INTERSECTION_EPSILON = 1e-9;
+// Scale-aware tolerances: the quadratic is expressed in world units, so a
+// fixed absolute epsilon would classify some tangent cones as two roots (and
+// draw a duplicated ring) while missing genuine intersections at other sizes.
+const DISCRIMINANT_EPSILON_FACTOR = 1e-12;
+const ROOT_HEIGHT_EPSILON_FACTOR = 1e-9;
+const RADIUS_EPSILON_FACTOR = 1e-9;
+
+function discriminantTolerance(a: number, b: number, c: number): number {
+  return (
+    DISCRIMINANT_EPSILON_FACTOR *
+    (Math.abs(b * b) + Math.abs(4 * a * c) + 1)
+  );
+}
 
 // Real circles where the (possibly shifted, truncated) cone meets the sphere.
 // 0, 1 or 2 roots of (coneRadius(y))² + y² = R² inside the cone's extent.
@@ -204,31 +230,50 @@ export function coneSphereIntersections(
   cone: ConeParams,
   radius = RADIUS,
 ): ConeSphereIntersection[] {
+  if (
+    !Number.isFinite(radius) ||
+    radius <= 0 ||
+    !Number.isFinite(cone.standardParallelRad) ||
+    !Number.isFinite(cone.apexY) ||
+    !Number.isFinite(cone.height) ||
+    !Number.isFinite(cone.sign) ||
+    cone.height < 0
+  ) {
+    return [];
+  }
+
   const t = Math.tan(cone.standardParallelRad);
   const a = cone.apexY;
   const A = 1 + t * t;
   const B = -2 * a * t * t;
   const C = a * a * t * t - radius * radius;
   const discriminant = B * B - 4 * A * C;
-  if (discriminant < -INTERSECTION_EPSILON) return [];
+  const tolerance = discriminantTolerance(A, B, C);
+  if (discriminant < -tolerance) return [];
 
-  const sqrtD = Math.sqrt(Math.max(0, discriminant));
-  const roots =
-    sqrtD < INTERSECTION_EPSILON
-      ? [-B / (2 * A)]
-      : [(-B + sqrtD) / (2 * A), (-B - sqrtD) / (2 * A)];
+  // Treat a numerically-zero discriminant as the tangent double root. This
+  // keeps a tangent cone at exactly one circle instead of two rings that
+  // differ only by floating-point noise.
+  const tangent = discriminant <= tolerance;
+  const sqrtD = tangent ? 0 : Math.sqrt(discriminant);
+  const roots = tangent
+    ? [-B / (2 * A)]
+    : [(-B + sqrtD) / (2 * A), (-B - sqrtD) / (2 * A)];
 
+  const heightEpsilon = ROOT_HEIGHT_EPSILON_FACTOR * Math.max(1, cone.height);
+  const radiusEpsilon = RADIUS_EPSILON_FACTOR * radius;
   const intersections: ConeSphereIntersection[] = [];
+
   for (const y of roots) {
     const heightFromApex = (cone.apexY - y) * cone.sign;
     if (
-      heightFromApex < -INTERSECTION_EPSILON ||
-      heightFromApex > cone.height + INTERSECTION_EPSILON
+      heightFromApex < -heightEpsilon ||
+      heightFromApex > cone.height + heightEpsilon
     ) {
       continue;
     }
     const r = coneRadiusAt(cone, y);
-    if (r <= INTERSECTION_EPSILON) continue;
+    if (r <= radiusEpsilon) continue;
     const latitudeDeg = radToDeg(Math.asin(clamp(y / radius, -1, 1)));
     intersections.push({ y, latitudeDeg, radius: r });
   }

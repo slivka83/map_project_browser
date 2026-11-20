@@ -32,11 +32,18 @@ export interface GeoSource {
   url: string;
 }
 
+// Resolve a public asset against Vite's configured base. A hard-coded leading
+// slash breaks deployments hosted below the domain root (e.g. GitHub Pages).
+function publicAssetUrl(fileName: string): string {
+  const base = import.meta.env.BASE_URL || '/';
+  return `${base.endsWith('/') ? base : `${base}/`}${fileName}`;
+}
+
 // Both files are TopoJSON with `land` and `countries` objects. They live in
-// public/, so Vite serves them from the site root.
+// public/, so Vite serves them from the site root (or the configured base).
 export const GEO_SOURCES: readonly GeoSource[] = [
-  { key: 'detailed', url: '/countries-50m.json' },
-  { key: 'lightweight', url: '/countries-110m.json' },
+  { key: 'detailed', url: publicAssetUrl('countries-50m.json') },
+  { key: 'lightweight', url: publicAssetUrl('countries-110m.json') },
 ];
 
 export const GEO_DATA_ERROR = 'Не удалось загрузить геоданные';
@@ -59,7 +66,14 @@ function readFeatureCollection(
           features: [result as Feature],
         };
 
-  return collection.features.length > 0 ? collection : null;
+  // A feature without geometry cannot draw anything; treat it as empty so the
+  // store does not report a successful load with a blank map.
+  const features = collection.features.filter(
+    (item) => item.geometry !== null,
+  );
+  return features.length > 0
+    ? { type: 'FeatureCollection', features }
+    : null;
 }
 
 function parseLayerSet(payload: unknown): GeoLayerSet {

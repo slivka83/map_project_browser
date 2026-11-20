@@ -5,7 +5,10 @@ import * as d3Geo from 'd3-geo';
 import type { GeoConicProjection, GeoProjection } from 'd3-geo';
 import type { Polygon } from 'geojson';
 import { geoCylindricalEqualArea } from 'd3-geo-projection';
-import type { ProjectionParams } from '../domain/projection';
+import {
+  normalizeProjectionParams,
+  type ProjectionParams,
+} from '../domain/projection';
 import {
   AZIMUTHAL_FIT_CAP_DEG,
   CLIP_LAT,
@@ -53,7 +56,8 @@ function makeEquirectangular(parallelDeg: number): GeoProjection {
   ]);
 }
 
-// Cylindrical family, and the cylinder limit of the conic family.
+// Cylindrical family, and the secant-cylinder approximation used by the conic
+// family near the cylinder limit.
 function makeCylindricalProjection(
   distortion: ProjectionParams['distortion'],
   phiOrigin: number,
@@ -77,13 +81,17 @@ function makeCylindricalProjection(
  * projections are normal-aspect (longitude rotation only); azimuthal
  * projections rotate latitude as well so the tangent point becomes the centre.
  *
+ * Inputs are normalized first: direct callers cannot inject NaN or an
+ * out-of-range angle and get a broken projection.
+ *
  * The raw projection is normalized so its local linear scale at the natural
  * reference point (equator / standard parallel / tangent point) is MAP_SCALE.
  * The 2D map later fits it to the viewport; the rays and the distortion metric
  * use the raw scale directly.
  */
 export function getD3Projection(state: ProjectionParams): GeoProjection {
-  const { family, distortion, lambda0, phiOrigin } = state;
+  const { family, distortion, lambda0, phiOrigin } =
+    normalizeProjectionParams(state);
 
   let projection: GeoProjection;
 
@@ -111,7 +119,8 @@ export function getD3Projection(state: ProjectionParams): GeoProjection {
     ]);
     projection.rotate([-lambda0, 0]).scale(MAP_SCALE);
   } else {
-    // Cylindrical family, or the exact cylinder limit of a conic projection.
+    // Cylindrical family, or the secant-cylinder approximation used when a
+    // conic projection is too close to its infinite-apex limit.
     projection = makeCylindricalProjection(distortion, phiOrigin);
     projection.rotate([-lambda0, 0]);
   }
@@ -135,8 +144,9 @@ const GEO_CIRCLE_PRECISION = 1;
 const INSIDE_EPSILON = 1e-9;
 
 export function fitLatitudeBand(params: ProjectionParams): LatitudeBand {
-  if (params.family === 'conic' && !isConicCylinderLimit(params.phiOrigin)) {
-    const parallel = conicParallelDeg(params.phiOrigin);
+  const { family, phiOrigin } = normalizeProjectionParams(params);
+  if (family === 'conic' && !isConicCylinderLimit(phiOrigin)) {
+    const parallel = conicParallelDeg(phiOrigin);
     return {
       minLat: Math.max(-CLIP_LAT, parallel - CONIC_FIT_SPAN_DEG),
       maxLat: Math.min(CLIP_LAT, parallel + CONIC_FIT_SPAN_DEG),
@@ -171,15 +181,16 @@ function makeLatitudeBand({ minLat, maxLat }: LatitudeBand): Polygon {
  * - azimuthal: a 100° spherical cap around the tangent point.
  */
 export function makeFitTarget(params: ProjectionParams): Polygon {
-  if (params.family === 'azimuthal') {
+  const normalized = normalizeProjectionParams(params);
+  if (normalized.family === 'azimuthal') {
     return d3Geo
       .geoCircle()
-      .center([params.lambda0, params.phiOrigin])
+      .center([normalized.lambda0, normalized.phiOrigin])
       .radius(AZIMUTHAL_FIT_CAP_DEG)
       .precision(GEO_CIRCLE_PRECISION)();
   }
 
-  return makeLatitudeBand(fitLatitudeBand(params));
+  return makeLatitudeBand(fitLatitudeBand(normalized));
 }
 
 function angularDistanceDeg(
@@ -206,15 +217,23 @@ export function isInsideFitTarget(
   lon: number,
   lat: number,
 ): boolean {
-  if (params.family === 'azimuthal') {
+  const normalized = normalizeProjectionParams(params);
+  if (normalized.family === 'azimuthal') {
     return (
-      angularDistanceDeg(lon, lat, params.lambda0, params.phiOrigin) <=
+      angularDistanceDeg(
+        lon,
+        lat,
+        normalized.lambda0,
+        normalized.phiOrigin,
+      ) <=
       AZIMUTHAL_FIT_CAP_DEG + INSIDE_EPSILON
     );
   }
 
-  const band = fitLatitudeBand(params);
-  return lat >= band.minLat - INSIDE_EPSILON && lat <= band.maxLat + INSIDE_EPSILON;
+  const band = fitLatitudeBand(normalized);
+  return (
+    lat >= band.minLat - INSIDE_EPSILON && lat <= band.maxLat + INSIDE_EPSILON
+  );
 }
 
 /**

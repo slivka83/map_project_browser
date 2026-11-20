@@ -21,7 +21,7 @@ export default function IntersectionRings({
   if (rings.length === 0) return null;
 
   return (
-    <group renderOrder={9}>
+    <group>
       {rings.map((points, index) => (
         <Line
           key={index}
@@ -31,6 +31,7 @@ export default function IntersectionRings({
           transparent
           opacity={0.95}
           depthTest={false}
+          renderOrder={9}
         />
       ))}
     </group>

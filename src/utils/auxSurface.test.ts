@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { AUX_LENGTH, RADIUS, degToRad } from '../constants/geometry';
+import { AUX_LENGTH, CONE_MAX_PARALLEL, CONE_MIN_PARALLEL, RADIUS, degToRad } from '../constants/geometry';
 import {
   computeAuxGraticule,
   computeAuxSphereIntersections,
@@ -75,6 +75,31 @@ describe('computeAuxSurfaceParams', () => {
     closeTo(atNinety.east[0], 0, 1e-9);
     closeTo(atNinety.east[2], -1, 1e-9);
     expect(atZero.north).not.toEqual(atNinety.north);
+  });
+
+  it('normalizes out-of-range direct inputs', () => {
+    const clamped = computeAuxSurfaceParams('azimuthal', 300, -120, 5);
+    const expected = computeAuxSurfaceParams('azimuthal', 180, -90, 1.1);
+    expect(clamped).toEqual(expected);
+
+    const invalidFamily = computeAuxSurfaceParams(
+      'unknown' as never,
+      0,
+      0,
+      1,
+    );
+    expect(invalidFamily.kind).toBe('cylinder');
+
+    const invalidRadius = computeAuxSurfaceParams(
+      'cylindrical',
+      0,
+      0,
+      1,
+      0,
+    );
+    expect(invalidRadius).toEqual(
+      computeAuxSurfaceParams('cylindrical', 0, 0, 1),
+    );
   });
 });
 
@@ -201,6 +226,17 @@ describe('computeAuxSphereIntersections', () => {
     for (const [x, y, z] of rings[0]) {
       closeTo(Math.hypot(x, y, z), RADIUS, 1e-6);
       closeTo(y, RADIUS * Math.sin(degToRad(30)), 1e-6);
+    }
+  });
+
+  it('never emits a duplicate tangent ring for any clamped parallel', () => {
+    for (let parallel = CONE_MIN_PARALLEL; parallel <= CONE_MAX_PARALLEL; parallel++) {
+      const rings = computeAuxSphereIntersections('conic', 0, parallel, 1);
+      expect(rings.length, `parallel ${parallel}`).toBe(1);
+    }
+    for (let parallel = -CONE_MIN_PARALLEL; parallel >= -CONE_MAX_PARALLEL; parallel--) {
+      const rings = computeAuxSphereIntersections('conic', 0, parallel, 1);
+      expect(rings.length, `parallel ${parallel}`).toBe(1);
     }
   });
 

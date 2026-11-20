@@ -238,6 +238,42 @@ describe('getD3Projection', () => {
     expect(projection([20, 10])).toEqual(reference([20, 10]));
   });
 
+  it('has the normalized local scale at the reference point in all families', () => {
+    for (const family of FAMILIES) {
+      for (const distortion of DISTORTIONS) {
+        const parallels =
+          family === 'conic'
+            ? [10.5, 45, 85]
+            : family === 'azimuthal'
+              ? [0, 30, 90]
+              : [0, 30, 85];
+        for (const phiOrigin of parallels) {
+          const projection = getD3Projection(
+            makeParams({ family, distortion, lambda0: 17, phiOrigin }),
+          );
+          const h = 1e-5;
+          const center = projection([17, phiOrigin]) as [number, number];
+          const east = projection([17 + h, phiOrigin]) as [number, number];
+          const north = projection([17, phiOrigin + h]) as [number, number];
+          const cosLat = Math.cos((phiOrigin * Math.PI) / 180);
+          const trueEast = ((h * Math.PI) / 180) * cosLat;
+          const trueNorth = (h * Math.PI) / 180;
+
+          if (Math.abs(cosLat) > 1e-6) {
+            expect(
+              Math.hypot(east[0] - center[0], east[1] - center[1]) / trueEast,
+              `${family}/${distortion}/${phiOrigin} east`,
+            ).toBeCloseTo(MAP_SCALE, 2);
+          }
+          expect(
+            Math.hypot(north[0] - center[0], north[1] - center[1]) / trueNorth,
+            `${family}/${distortion}/${phiOrigin} north`,
+          ).toBeCloseTo(MAP_SCALE, 2);
+        }
+      }
+    }
+  });
+
   it('all nine family × distortion combinations are finite at their centre', () => {
     for (const family of FAMILIES) {
       for (const distortion of DISTORTIONS) {
@@ -273,6 +309,29 @@ describe('getD3Projection', () => {
     const point = conic([0, -90]);
     expect(point).not.toBeNull();
     expect(Number.isFinite((point as number[])[1])).toBe(true);
+  });
+
+  it('normalizes out-of-range direct inputs to the documented ranges', () => {
+    const clamped = getD3Projection(
+      makeParams({
+        family: 'azimuthal',
+        distortion: 'equalArea',
+        lambda0: 240,
+        phiOrigin: -120,
+        scaleFactor: 5,
+      }),
+    );
+    const expected = getD3Projection(
+      makeParams({
+        family: 'azimuthal',
+        distortion: 'equalArea',
+        lambda0: 180,
+        phiOrigin: -90,
+        scaleFactor: 1.1,
+      }),
+    );
+    expect(clamped.rotate()).toEqual(expected.rotate());
+    expect(clamped([20, 30])).toEqual(expected([20, 30]));
   });
 });
 

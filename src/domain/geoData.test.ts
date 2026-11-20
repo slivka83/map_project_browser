@@ -38,7 +38,10 @@ describe('geoData', () => {
       'detailed',
       'lightweight',
     ]);
-    expect(GEO_SOURCES.every((source) => source.url.endsWith('.json'))).toBe(true);
+    expect(GEO_SOURCES.map((source) => source.url)).toEqual([
+      '/countries-50m.json',
+      '/countries-110m.json',
+    ]);
   });
 
   it('loads both resolutions in parallel', async () => {

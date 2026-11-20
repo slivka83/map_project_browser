@@ -16,7 +16,7 @@ export default function Rays({ params }: { params: ProjectionParams }) {
   );
 
   return (
-    <group renderOrder={10}>
+    <group>
       {segments.map(([start, end], index) => (
         <Line
           key={index}
@@ -26,6 +26,7 @@ export default function Rays({ params }: { params: ProjectionParams }) {
           transparent
           opacity={0.85}
           depthTest={false}
+          renderOrder={10}
         />
       ))}
     </group>

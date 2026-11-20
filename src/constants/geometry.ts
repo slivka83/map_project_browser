@@ -51,9 +51,9 @@ export const RING_SEGMENTS = 96;
 export const CYLINDER_MAX_PARALLEL = 85;
 
 // A normal conic projection degenerates to a cylinder as its standard parallel
-// approaches 0 (the apex runs to infinity), so the 3D surface switches to the
-// cylinder limit below this threshold. Near the pole the cone is truncated so
-// its base radius stays finite.
+// approaches 0 (the apex runs to infinity), so the 3D surface switches to a
+// secant-cylinder approximation below this threshold. Near the pole the cone is
+// truncated so its base radius stays finite.
 export const CONE_MIN_PARALLEL = 10;
 export const CONE_MAX_PARALLEL = 85;
 

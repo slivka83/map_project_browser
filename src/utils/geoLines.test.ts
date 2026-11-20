@@ -1,0 +1,169 @@
+import { describe, expect, it } from 'vitest';
+import type { Feature, FeatureCollection, Geometry } from 'geojson';
+import { collectGeoLines } from './geoLines';
+
+const feature = (geometry: Geometry | null): Feature<Geometry | null> => ({
+  type: 'Feature',
+  properties: {},
+  geometry,
+});
+
+describe('collectGeoLines', () => {
+  it('returns an empty list for missing or empty collections', () => {
+    expect(collectGeoLines(null)).toEqual([]);
+    expect(collectGeoLines({ type: 'FeatureCollection', features: [] })).toEqual(
+      [],
+    );
+  });
+
+  it('extracts polygon rings and multipolygon rings', () => {
+    const collection: FeatureCollection<Geometry | null> = {
+      type: 'FeatureCollection',
+      features: [
+        {
+          type: 'Feature',
+          properties: {},
+          geometry: {
+            type: 'Polygon',
+            coordinates: [
+              [
+                [0, 0],
+                [10, 0],
+                [10, 10],
+                [0, 0],
+              ],
+              [
+                [2, 2],
+                [3, 2],
+                [3, 3],
+                [2, 2],
+              ],
+            ],
+          },
+        },
+        {
+          type: 'Feature',
+          properties: {},
+          geometry: {
+            type: 'MultiPolygon',
+            coordinates: [
+              [
+                [
+                  [20, 20],
+                  [30, 20],
+                  [30, 30],
+                  [20, 20],
+                ],
+              ],
+              [
+                [
+                  [-10, -10],
+                  [-20, -10],
+                  [-20, -20],
+                  [-10, -10],
+                ],
+              ],
+            ],
+          },
+        },
+      ],
+    };
+
+    const lines = collectGeoLines(collection);
+    expect(lines).toHaveLength(4);
+    expect(lines[0][0]).toEqual([0, 0]);
+    expect(lines[3][0]).toEqual([-10, -10]);
+  });
+
+  it('recurses into GeometryCollection and line geometries', () => {
+    const collection: FeatureCollection<Geometry | null> = {
+      type: 'FeatureCollection',
+      features: [
+        {
+          type: 'Feature',
+          properties: {},
+          geometry: {
+            type: 'GeometryCollection',
+            geometries: [
+              {
+                type: 'LineString',
+                coordinates: [
+                  [0, 0],
+                  [1, 1],
+                ],
+              },
+              {
+                type: 'GeometryCollection',
+                geometries: [
+                  {
+                    type: 'MultiLineString',
+                    coordinates: [
+                      [
+                        [2, 2],
+                        [3, 3],
+                      ],
+                      [
+                        [4, 4],
+                        [5, 5],
+                      ],
+                    ],
+                  },
+                ],
+              },
+            ],
+          },
+        },
+      ],
+    };
+
+    expect(collectGeoLines(collection)).toEqual([
+      [
+        [0, 0],
+        [1, 1],
+      ],
+      [
+        [2, 2],
+        [3, 3],
+      ],
+      [
+        [4, 4],
+        [5, 5],
+      ],
+    ]);
+  });
+
+  it('drops empty, single-point and non-finite lines', () => {
+    const collection: FeatureCollection<Geometry | null> = {
+      type: 'FeatureCollection',
+      features: [
+        feature({
+          type: 'LineString',
+          coordinates: [[0, 0]],
+        }),
+        feature({
+          type: 'LineString',
+          coordinates: [
+            [0, 0],
+            [Number.NaN, 1],
+          ],
+        }),
+        feature({
+          type: 'LineString',
+          coordinates: [
+            [0, 0],
+            [1, 1],
+          ],
+        }),
+        feature(null),
+        feature({ type: 'Point', coordinates: [0, 0] }),
+      ],
+    };
+
+    expect(collectGeoLines(collection)).toEqual([
+      [
+        [0, 0],
+        [1, 1],
+      ],
+    ]);
+  });
+});
