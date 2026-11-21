@@ -15,7 +15,7 @@ import {
 import { rayLatitudeRange } from './projection';
 import { lonLatToVec3, type Vec3 } from './sphereGeometry';
 
-export interface RayParams extends ProjectionParams {
+export interface RayOptions {
   radius?: number;
   rayCount?: number;
 }
@@ -63,12 +63,14 @@ export function computeCentralMeridianRaysFromMapping(
   return rays;
 }
 
-export function computeCentralMeridianRays(params: RayParams): [Vec3,
-  Vec3][] {
+export function computeCentralMeridianRays(
+  params: ProjectionParams,
+  options: RayOptions = {},
+): [Vec3, Vec3][] {
   const normalized = normalizeProjectionParams(params);
   const mapping = createSurfaceMapping(
     normalized,
-    safeWorldRadius(params.radius),
+    safeWorldRadius(options.radius),
   );
-  return computeCentralMeridianRaysFromMapping(mapping, params.rayCount);
+  return computeCentralMeridianRaysFromMapping(mapping, options.rayCount);
 }

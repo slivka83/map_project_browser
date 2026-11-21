@@ -248,15 +248,14 @@ describe('computeCentralMeridianRays', () => {
   });
 
   it('handles a single requested ray and a custom count', () => {
-    const single = computeCentralMeridianRays({ ...base, rayCount: 1 });
+    const single = computeCentralMeridianRays(base, { rayCount: 1 });
     expect(single).toHaveLength(1);
     closeTo(single[0][0][1], 0, 1e-9);
 
-    const seven = computeCentralMeridianRays({ ...base, rayCount: 7 });
+    const seven = computeCentralMeridianRays(base, { rayCount: 7 });
     expect(seven).toHaveLength(7);
 
-    const fallback = computeCentralMeridianRays({
-      ...base,
+    const fallback = computeCentralMeridianRays(base, {
       rayCount: Number.POSITIVE_INFINITY,
     });
     expect(fallback).toHaveLength(RAY_COUNT);
@@ -326,7 +325,7 @@ describe('computeCentralMeridianRays', () => {
   });
 
   it('uses the requested world radius for the fan', () => {
-    const rays = computeCentralMeridianRays({ ...base, radius: 2.5 });
+    const rays = computeCentralMeridianRays(base, { radius: 2.5 });
     for (const [start] of rays) {
       closeTo(Math.hypot(start[0], start[1], start[2]), 2.5, 1e-9);
     }
@@ -417,8 +416,7 @@ describe('computeCentralMeridianRays', () => {
   });
 
   it('falls back to a sensible ray count and radius for invalid extras', () => {
-    const rays = computeCentralMeridianRays({
-      ...base,
+    const rays = computeCentralMeridianRays(base, {
       radius: Number.NaN,
       rayCount: Number.NaN,
     });
@@ -427,8 +425,7 @@ describe('computeCentralMeridianRays', () => {
       closeTo(Math.hypot(start[0], start[1], start[2]), RADIUS, 1e-9);
     }
 
-    const zeroRadius = computeCentralMeridianRays({
-      ...base,
+    const zeroRadius = computeCentralMeridianRays(base, {
       radius: 0,
       rayCount: -3,
     });
