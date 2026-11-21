@@ -66,6 +66,26 @@ export const NUMERIC_PARAM_RANGES: Record<NumericParam, NumericParamRange> = {
   scaleFactor: { min: 0.9, max: 1.1, step: 0.01 },
 };
 
+/**
+ * Latitude range of the origin parameter *per family*.
+ *
+ * The parameter means different things in different families, so its range
+ * does too: for a cylinder or a cone it is a standard parallel, and a
+ * standard parallel beyond 85° would collapse the auxiliary figure (the
+ * cylinder's radius would be `R·cos 85°`, a needle) and push the cone's
+ * tangent circle to the pole; for an azimuthal map it is the tangent point,
+ * and the poles are perfectly valid (±90°).
+ *
+ * The limits live here so the store, the slider and the projection maths all
+ * agree — a slider that shows 90° while the projection silently uses 85° is
+ * a lie the user can see.
+ */
+export const PHI_ORIGIN_RANGES: Record<ProjectionFamily, NumericParamRange> = {
+  cylindrical: { min: -85, max: 85, step: 0.5 },
+  conic: { min: -85, max: 85, step: 0.5 },
+  azimuthal: { min: -90, max: 90, step: 0.5 },
+};
+
 const NUMERIC_PARAM_DEFAULTS: Record<NumericParam, number> = {
   lambda0: 0,
   phiOrigin: 0,
@@ -101,6 +121,19 @@ export function normalizeNumericParam(key: NumericParam, value: number): number 
   return Math.min(max, Math.max(min, value));
 }
 
+/**
+ * Clamp the origin latitude to the range its family allows (a standard
+ * parallel for a cylinder/cone, a tangent point for an azimuthal map).
+ */
+export function normalizePhiOrigin(
+  family: ProjectionFamily,
+  value: number,
+): number {
+  if (!Number.isFinite(value)) return DEFAULT_PHI_ORIGIN[family];
+  const { min, max } = PHI_ORIGIN_RANGES[family];
+  return Math.min(max, Math.max(min, value));
+}
+
 export function normalizeProjectionParams(
   params: ProjectionParams,
 ): ProjectionParams {
@@ -117,10 +150,10 @@ export function normalizeProjectionParams(
     lambda0: normalizeNumericParam('lambda0', params.lambda0),
     // A non-finite φ₀ falls back to the *family* default, not always 0: for a
     // conic projection 0 is the cylinder limit, so a damaged value must not
-    // silently turn a requested cone into a cylinder.
-    phiOrigin: Number.isFinite(params.phiOrigin)
-      ? normalizeNumericParam('phiOrigin', params.phiOrigin)
-      : DEFAULT_PHI_ORIGIN[family],
+    // silently turn a requested cone into a cylinder. A finite φ₀ is clamped
+    // to the range its family allows, so the stored value is always the value
+    // the projection really uses.
+    phiOrigin: normalizePhiOrigin(family, params.phiOrigin),
     scaleFactor: normalizeNumericParam('scaleFactor', params.scaleFactor),
   };
 }

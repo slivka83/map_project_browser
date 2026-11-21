@@ -130,7 +130,8 @@ describe('createSurfaceMapping', () => {
       }),
     );
     expect(mapping.params.lambda0).toBe(180);
-    expect(mapping.params.phiOrigin).toBe(90);
+    // A conic standard parallel is limited to ±85°.
+    expect(mapping.params.phiOrigin).toBe(85);
     expect(mapping.params.scaleFactor).toBe(1.1);
   });
 });

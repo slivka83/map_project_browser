@@ -58,9 +58,53 @@ describe('projection domain', () => {
       family: 'conic',
       distortion: 'equalArea',
       lambda0: 180,
-      phiOrigin: -90,
+      // A conic standard parallel is limited to ±85°.
+      phiOrigin: -85,
       scaleFactor: 1.1,
     });
+  });
+
+  it('limits the origin latitude by family', () => {
+    // A standard parallel beyond 85° is meaningless for a cylinder/cone …
+    for (const family of ['cylindrical', 'conic'] as const) {
+      expect(
+        normalizeProjectionParams({
+          family,
+          distortion: 'conformal',
+          lambda0: 0,
+          phiOrigin: 100,
+          scaleFactor: 1,
+        }).phiOrigin,
+      ).toBe(85);
+      expect(
+        normalizeProjectionParams({
+          family,
+          distortion: 'conformal',
+          lambda0: 0,
+          phiOrigin: -100,
+          scaleFactor: 1,
+        }).phiOrigin,
+      ).toBe(-85);
+    }
+    // … while the poles are valid tangent points for an azimuthal map.
+    expect(
+      normalizeProjectionParams({
+        family: 'azimuthal',
+        distortion: 'equalArea',
+        lambda0: 0,
+        phiOrigin: 100,
+        scaleFactor: 1,
+      }).phiOrigin,
+    ).toBe(90);
+    expect(
+      normalizeProjectionParams({
+        family: 'azimuthal',
+        distortion: 'equalArea',
+        lambda0: 0,
+        phiOrigin: -100,
+        scaleFactor: 1,
+      }).phiOrigin,
+    ).toBe(-90);
   });
 
   it('uses the family default for a non-finite phiOrigin', () => {

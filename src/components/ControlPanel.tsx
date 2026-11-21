@@ -3,6 +3,7 @@ import { useAppStore } from '../store/useAppStore';
 import { useProjectionParams } from '../store/selectors';
 import {
   NUMERIC_PARAM_RANGES,
+  PHI_ORIGIN_RANGES,
   type DistortionModel,
 } from '../domain/projection';
 import EpsgCatalog from './EpsgCatalog';
@@ -91,10 +92,14 @@ export default function ControlPanel() {
       <Slider
         label="Широта начала отсчёта"
         value={phiOrigin}
-        {...NUMERIC_PARAM_RANGES.phiOrigin}
+        {...PHI_ORIGIN_RANGES[family]}
         onChange={(value) => setParam('phiOrigin', value)}
         format={(value) => `${value}°`}
-        title="Цилиндрическая: стандартная параллель ±φ (знак не важен). Коническая: знаковый конус (отрицательное значение — южный; при |φ| < 10° — цилиндрический предел). Азимутальная: широта точки касания. Для цилиндра и конуса |φ| ограничивается 85°."
+        title={
+          family === 'azimuthal'
+            ? 'Широта точки касания: полюса допустимы (±90°).'
+            : 'Цилиндрическая: стандартная параллель ±φ (знак не важен). Коническая: знаковый конус (отрицательное значение — южный; при |φ| < 10° — цилиндрический предел). Для цилиндра и конуса |φ| ограничивается 85°.'
+        }
       />
       <Slider
         label="Масштаб фигуры"

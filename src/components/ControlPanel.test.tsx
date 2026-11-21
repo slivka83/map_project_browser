@@ -49,6 +49,23 @@ describe('ControlPanel', () => {
     expect(screen.getByText('1.05')).toBeTruthy();
   });
 
+  it('limits the latitude slider to the family’s own range', () => {
+    render(<ControlPanel />);
+    const slider = screen.getByRole('slider', {
+      name: 'Широта начала отсчёта',
+    }) as HTMLInputElement;
+
+    // A cylinder's standard parallel beyond 85° is meaningless, so the
+    // slider never offers it — the value shown is the value used.
+    expect(slider.min).toBe('-85');
+    expect(slider.max).toBe('85');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Азимутальная' }));
+    // The poles are valid tangent points for an azimuthal map.
+    expect(slider.min).toBe('-90');
+    expect(slider.max).toBe('90');
+  });
+
   it('switches family and resets to the family default distortion', () => {
     render(<ControlPanel />);
     fireEvent.click(screen.getByRole('button', { name: 'Азимутальная' }));

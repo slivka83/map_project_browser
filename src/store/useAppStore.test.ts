@@ -109,8 +109,16 @@ describe('useAppStore', () => {
     useAppStore.getState().setParam('lambda0', -300);
     expect(useAppStore.getState().lambda0).toBe(-180);
 
+    // The origin latitude is limited by the family: a cylinder's standard
+    // parallel beyond 85° is meaningless, so the value is clamped instead of
+    // being silently truncated later.
+    useAppStore.getState().setParam('phiOrigin', 100);
+    expect(useAppStore.getState().phiOrigin).toBe(85);
+
+    useAppStore.getState().setFamily('azimuthal');
     useAppStore.getState().setParam('phiOrigin', 100);
     expect(useAppStore.getState().phiOrigin).toBe(90);
+    useAppStore.getState().setFamily('cylindrical');
 
     useAppStore.getState().setParam('scaleFactor', 2);
     expect(useAppStore.getState().scaleFactor).toBe(1.1);

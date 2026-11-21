@@ -8,6 +8,7 @@ import {
   isProjectionFamily,
   mergeProjectionParams,
   normalizeNumericParam,
+  normalizePhiOrigin,
 } from '../domain/projection';
 import type {
   DistortionModel,
@@ -76,9 +77,19 @@ export const useAppStore = create<AppState>((set, get) => ({
     // `setParam` is a UI action: a non-finite slider value must leave the
     // current parameter untouched instead of resetting it to the default.
     if (!isNumericParam(key) || !Number.isFinite(value)) return;
-    const normalized = normalizeNumericParam(key, value);
-    set((state) =>
-      state[key] === normalized ? state : ({ [key]: normalized } as Pick<AppState, NumericParam>),
+    const state = get();
+    // The origin latitude has a family-dependent range: a standard parallel
+    // beyond 85° is meaningless for a cylinder/cone, while the poles are
+    // valid tangent points for an azimuthal map. Clamping here keeps the
+    // slider and the projection in sync — no silent truncation.
+    const normalized =
+      key === 'phiOrigin'
+        ? normalizePhiOrigin(state.family, value)
+        : normalizeNumericParam(key, value);
+    set((current) =>
+      current[key] === normalized
+        ? current
+        : ({ [key]: normalized } as Pick<AppState, NumericParam>),
     );
   },
   setDistortion: (value) => {
