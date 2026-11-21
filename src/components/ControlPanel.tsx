@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import { useAppStore } from '../store/useAppStore';
 import { useProjectionParams } from '../store/selectors';
 import {
@@ -31,17 +31,30 @@ export default function ControlPanel() {
     <div className="flex flex-col gap-3.5 px-3 py-3">
       <div className="flex items-center gap-1">
         <div
-          role="group"
+          role="radiogroup"
           aria-label="Семейство проекций"
           className="flex overflow-hidden rounded-md border border-neon-blue/50 bg-panel-bg drop-shadow-[0_0_3px_var(--color-neon-blue-soft)]"
+          onKeyDown={(event) => {
+            if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+            event.preventDefault();
+            const current = FAMILY_OPTIONS.findIndex(
+              (option) => option.value === family,
+            );
+            const delta = event.key === 'ArrowRight' ? 1 : -1;
+            const next =
+              (current + delta + FAMILY_OPTIONS.length) % FAMILY_OPTIONS.length;
+            setFamily(FAMILY_OPTIONS[next].value);
+          }}
         >
           {FAMILY_OPTIONS.map((option, index) => (
             <button
               key={option.value}
               type="button"
+              role="radio"
               title={option.label}
               aria-label={option.label}
-              aria-pressed={family === option.value}
+              aria-checked={family === option.value}
+              tabIndex={family === option.value ? 0 : -1}
               onClick={() => setFamily(option.value)}
               className={`${familyButton} rounded-none border-r border-neon-blue/30 last:border-r-0 ${
                 index > 0 ? '-ml-px' : ''

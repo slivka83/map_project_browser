@@ -15,9 +15,10 @@ describe('ControlPanel', () => {
 
   it('renders family tabs, the distortion control and the EPSG button', () => {
     render(<ControlPanel />);
-    expect(screen.getByRole('button', { name: 'Цилиндрическая' })).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Коническая' })).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Азимутальная' })).toBeTruthy();
+    expect(screen.getByRole('radio', { name: 'Цилиндрическая' })).toBeTruthy();
+    expect(screen.getByRole('radio', { name: 'Коническая' })).toBeTruthy();
+    expect(screen.getByRole('radio', { name: 'Азимутальная' })).toBeTruthy();
+    expect(screen.getByRole('radiogroup', { name: 'Семейство проекций' })).toBeTruthy();
     expect(screen.getByText('Матмодель')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Библиотека EPSG' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Сбросить параметры' })).toBeTruthy();
@@ -60,7 +61,7 @@ describe('ControlPanel', () => {
     expect(slider.min).toBe('-85');
     expect(slider.max).toBe('85');
 
-    fireEvent.click(screen.getByRole('button', { name: 'Азимутальная' }));
+    fireEvent.click(screen.getByRole('radio', { name: 'Азимутальная' }));
     // The poles are valid tangent points for an azimuthal map.
     expect(slider.min).toBe('-90');
     expect(slider.max).toBe('90');
@@ -68,7 +69,7 @@ describe('ControlPanel', () => {
 
   it('switches family and resets to the family default distortion', () => {
     render(<ControlPanel />);
-    fireEvent.click(screen.getByRole('button', { name: 'Азимутальная' }));
+    fireEvent.click(screen.getByRole('radio', { name: 'Азимутальная' }));
     const state = useAppStore.getState();
     expect(state.family).toBe('azimuthal');
     expect(state.distortion).toBe('equalArea');
@@ -79,7 +80,7 @@ describe('ControlPanel', () => {
 
   it('resets params to the current family defaults', () => {
     render(<ControlPanel />);
-    fireEvent.click(screen.getByRole('button', { name: 'Коническая' }));
+    fireEvent.click(screen.getByRole('radio', { name: 'Коническая' }));
     expect(useAppStore.getState().phiOrigin).toBe(45);
     fireEvent.change(screen.getByRole('slider', { name: 'Центральный меридиан' }), {
       target: { value: '60' },
@@ -110,5 +111,20 @@ describe('ControlPanel', () => {
     expect(state.family).toBe('azimuthal');
     expect(state.distortion).toBe('conformal');
     expect(state.phiOrigin).toBe(-90);
+  });
+
+  it('navigates the family radio group with arrow keys', () => {
+    render(<ControlPanel />);
+    const group = screen.getByRole('radiogroup', {
+      name: 'Семейство проекций',
+    });
+    fireEvent.keyDown(group, { key: 'ArrowRight' });
+    expect(useAppStore.getState().family).toBe('conic');
+    fireEvent.keyDown(group, { key: 'ArrowRight' });
+    expect(useAppStore.getState().family).toBe('azimuthal');
+    fireEvent.keyDown(group, { key: 'ArrowRight' });
+    expect(useAppStore.getState().family).toBe('cylindrical');
+    fireEvent.keyDown(group, { key: 'ArrowLeft' });
+    expect(useAppStore.getState().family).toBe('azimuthal');
   });
 });

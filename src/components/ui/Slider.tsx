@@ -1,3 +1,4 @@
+import { useId } from 'react';
 import { labelClass } from './styles';
 
 interface SliderProps {
@@ -21,11 +22,15 @@ export default function Slider({
   format = (v: number) => String(v),
   title,
 }: SliderProps) {
+  const id = useId();
   return (
     <div className="flex items-center gap-[12px]" title={title}>
-      <span className={`${labelClass} w-40 shrink-0`}>{label}</span>
+      <label htmlFor={id} className={`${labelClass} w-40 shrink-0`}>
+        {label}
+      </label>
       <div className="flex flex-1 items-center gap-[4px]">
         <input
+          id={id}
           type="range"
           min={min}
           max={max}
