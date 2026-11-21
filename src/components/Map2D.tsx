@@ -36,8 +36,8 @@ const containerStyle: CSSProperties = {
 const FALLBACK_WIDTH = 800;
 const FALLBACK_HEIGHT = 600;
 
-function formatDistortion(value: number): string {
-  if (!Number.isFinite(value) || value < 0.5) return '0';
+export function formatDistortion(value: number): string {
+  if (!Number.isFinite(value)) return '0';
   if (value < 10) return value.toFixed(1);
   return String(Math.round(value));
 }
