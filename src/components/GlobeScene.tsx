@@ -1,10 +1,11 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
 import { Canvas, useThree } from '@react-three/fiber';
 import { OrbitControls } from '@react-three/drei';
 import { useGlobeLand, useProjectionParams } from '../store/selectors';
 import { RADIUS, clamp, degToRad } from '../constants/geometry';
 import type { ProjectionParams } from '../domain/projection';
-import { computeAuxSurfaceParams } from '../utils/auxProjection';
+import { createSceneGeometry } from '../utils/sceneGeometry';
+import type { AuxSurfaceParams } from '../utils/auxProjection';
 import Globe from './Globe';
 import AuxSurface from './AuxSurface';
 import IntersectionRings from './IntersectionRings';
@@ -29,11 +30,10 @@ const FRAME_MIN_DISTANCE = 20;
 const FRAME_MAX_DISTANCE = 400;
 
 /** Half-extents (world units) of the globe plus the auxiliary figure. */
-function figureExtent(params: ProjectionParams): {
+function figureExtent(surface: AuxSurfaceParams): {
   width: number;
   height: number;
 } {
-  const surface = computeAuxSurfaceParams(params);
   let width = RADIUS;
   let height = RADIUS;
 
@@ -58,7 +58,7 @@ function figureExtent(params: ProjectionParams): {
   return { width, height };
 }
 
-function FigureFraming({ params }: { params: ProjectionParams }) {
+function FigureFraming({ params, surface }: { params: ProjectionParams; surface: AuxSurfaceParams }) {
   const camera = useThree((state) => state.camera);
   const size = useThree((state) => state.size);
   const framedFamily = useRef<string | null>(null);
@@ -67,7 +67,7 @@ function FigureFraming({ params }: { params: ProjectionParams }) {
     if (framedFamily.current === params.family) return;
     if (!(size.width > 0) || !(size.height > 0)) return;
 
-    const { width, height } = figureExtent(params);
+    const { width, height } = figureExtent(surface);
     const aspect = size.width / size.height;
     const halfFov = degToRad(CAMERA.fov / 2);
     const distance = clamp(
@@ -81,7 +81,7 @@ function FigureFraming({ params }: { params: ProjectionParams }) {
     camera.lookAt(0, 0, 0);
     camera.updateMatrixWorld();
     framedFamily.current = params.family;
-  }, [camera, params, size.width, size.height]);
+  }, [camera, params, surface, size.width, size.height]);
 
   return null;
 }
@@ -89,6 +89,11 @@ function FigureFraming({ params }: { params: ProjectionParams }) {
 export default function GlobeScene() {
   const params = useProjectionParams();
   const geoJson = useGlobeLand();
+
+  // One mapping for the whole scene: the wireframe, the rings and the ray fan
+  // are derived from the same projection, the same auxiliary surface and the
+  // same fitted region, so they can never disagree about where the map lies.
+  const scene = useMemo(() => createSceneGeometry(params), [params]);
 
   return (
     <Canvas camera={CAMERA} dpr={DPR} gl={GL}>
@@ -100,11 +105,11 @@ export default function GlobeScene() {
         minDistance={15}
         maxDistance={600}
       />
-      <FigureFraming params={params} />
+      <FigureFraming params={params} surface={scene.surface} />
       <Globe geoJson={geoJson} />
-      <AuxSurface params={params} />
-      <IntersectionRings params={params} />
-      <Rays params={params} />
+      <AuxSurface graticule={scene.graticule} />
+      <IntersectionRings rings={scene.rings} />
+      <Rays segments={scene.rays} />
     </Canvas>
   );
 }

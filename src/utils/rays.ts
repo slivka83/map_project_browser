@@ -8,7 +8,10 @@ import {
   normalizeProjectionParams,
   type ProjectionParams,
 } from '../domain/projection';
-import { createSurfaceMapping } from './auxProjection';
+import {
+  createSurfaceMapping,
+  type SurfaceMapping,
+} from './auxProjection';
 import { rayLatitudeRange } from './projection';
 import { lonLatToVec3, type Vec3 } from './sphereGeometry';
 
@@ -17,34 +20,55 @@ export interface RayParams extends ProjectionParams {
   rayCount?: number;
 }
 
-export function computeCentralMeridianRays(params: RayParams): [Vec3, Vec3][] {
-  const normalized = normalizeProjectionParams(params);
-  const worldRadius = safeWorldRadius(params.radius);
+function rayCountOf(requested: number | undefined): number {
+  return Math.max(
+    1,
+    typeof requested === 'number' && Number.isFinite(requested)
+      ? Math.floor(requested)
+      : RAY_COUNT,
+  );
+}
+
+/**
+ * Build the fan from a mapping that was already created.
+ *
+ * Taking the mapping (instead of the raw parameters) is what makes the rays
+ * inseparable from the wireframe: both come from one `createSurfaceMapping`,
+ * so a beam can never end on a surface the graticule was not drawn on, and the
+ * sphere radius is the very one the mapping was built with.
+ */
+export function computeCentralMeridianRaysFromMapping(
+  mapping: SurfaceMapping,
+  rayCount?: number,
+): [Vec3, Vec3][] {
+  const { params, radius, toWorld } = mapping;
 
   // An empty intersection with the pole-free band means no ray can honestly
   // be drawn: the fan must not invent a region the 2D map does not show.
-  const range = rayLatitudeRange(normalized);
+  const range = rayLatitudeRange(params);
   if (!range) return [];
 
-  const { toWorld } = createSurfaceMapping(normalized, worldRadius);
-  const lon = normalized.lambda0;
-
-  const requestedCount = params.rayCount;
-  const count = Math.max(
-    1,
-    Number.isFinite(requestedCount)
-      ? Math.floor(requestedCount as number)
-      : RAY_COUNT,
-  );
+  const lon = params.lambda0;
+  const count = rayCountOf(rayCount);
 
   const rays: [Vec3, Vec3][] = [];
   for (let i = 0; i < count; i++) {
     const t = count === 1 ? 0.5 : i / (count - 1);
     const lat = range.minLat + t * (range.maxLat - range.minLat);
-    const start = lonLatToVec3(lon, lat, worldRadius);
+    const start = lonLatToVec3(lon, lat, radius);
     const end = toWorld(lon, lat);
     if (end) rays.push([start, end]);
   }
 
   return rays;
+}
+
+export function computeCentralMeridianRays(params: RayParams): [Vec3,
+  Vec3][] {
+  const normalized = normalizeProjectionParams(params);
+  const mapping = createSurfaceMapping(
+    normalized,
+    safeWorldRadius(params.radius),
+  );
+  return computeCentralMeridianRaysFromMapping(mapping, params.rayCount);
 }

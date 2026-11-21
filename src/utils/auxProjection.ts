@@ -275,6 +275,8 @@ export interface SurfaceMapping {
   model: ProjectionModel;
   /** Normalized parameters used to build the projection and the surface. */
   params: ProjectionParams;
+  /** Sphere radius (world units) every point of this mapping lives on. */
+  radius: number;
   projection: GeoProjection;
   surface: AuxSurfaceParams;
   /** Project a geographic point with the same raw projection as the 2D map. */
@@ -428,6 +430,7 @@ export function createSurfaceMapping(
   return {
     model,
     params: model.params,
+    radius: sphereRadius,
     projection,
     surface,
     project,

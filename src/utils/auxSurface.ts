@@ -17,11 +17,12 @@ import {
   safeWorldRadius,
 } from '../constants/geometry';
 import type { ProjectionParams } from '../domain/projection';
-import { createProjectionModel, type LatitudeBand } from './projection';
+import { type LatitudeBand } from './projection';
 import {
   computeAuxSurfaceParams,
   createSurfaceMapping,
   type AuxSurfaceParams,
+  type SurfaceMapping,
 } from './auxProjection';
 import {
   circlePoints,
@@ -109,10 +110,23 @@ export function computeAuxGraticule(
   params: ProjectionParams,
   options: AuxGraticuleOptions = {},
 ): AuxGraticule {
-  const model = createProjectionModel(params);
-  const normalized = model.params;
-  const { surface, toWorld } = createSurfaceMapping(normalized);
-  const band = model.band as LatitudeBand;
+  return computeAuxGraticuleFromMapping(createSurfaceMapping(params), options);
+}
+
+/**
+ * Project the same meridian/parallel graticule that the 2D map shows onto the
+ * auxiliary surface, using a mapping that was already built.
+ *
+ * Taking the mapping (instead of raw parameters) is what lets the whole 3D
+ * scene share one model: the graticule, the rings and the ray fan are then
+ * derived from literally the same projection, the same surface and the same
+ * fitted region, so they cannot drift apart.
+ */
+export function computeAuxGraticuleFromMapping(
+  { surface, toWorld, model, params: normalized }: SurfaceMapping,
+  options: AuxGraticuleOptions = {},
+): AuxGraticule {
+  const band = model.band as LatitudeBand | null;
 
   const meridianStep = positiveStep(
     options.meridianStepDeg,
@@ -148,8 +162,8 @@ export function computeAuxGraticule(
   // A tangent plane can include a pole even though a latitude band would stop
   // at ±85°; sample the full latitude range and let the cap filter decide what
   // belongs to the visible map.
-  const latMin = surface.kind === 'plane' ? -90 : band.minLat;
-  const latMax = surface.kind === 'plane' ? 90 : band.maxLat;
+  const latMin = !band ? -90 : band.minLat;
+  const latMax = !band ? 90 : band.maxLat;
   const latitudes = buildLatitudeSamples(
     latMin,
     latMax,
@@ -224,11 +238,16 @@ function coneParamsFromSurface(
  * Uses the same normalized surface description as the rendered wireframe, so
  * rings and surface cannot disagree.
  */
-export function computeAuxSphereIntersections(
-  params: ProjectionParams,
+/**
+ * White lines drawn where the auxiliary figure actually meets the sphere, for a
+ * surface that was already built. Taking the descriptor (instead of raw
+ * parameters) keeps the rings tied to the very same surface the wireframe is
+ * drawn from.
+ */
+export function computeAuxSphereIntersectionsFromSurface(
+  surface: AuxSurfaceParams,
   radius = RADIUS,
 ): Vec3[][] {
-  const surface = computeAuxSurfaceParams(params, radius);
   const sphereRadius = safeWorldRadius(radius);
 
   if (surface.kind === 'plane') {
@@ -281,13 +300,30 @@ export function computeAuxSphereIntersections(
   if (Math.abs(gap) <= tolerance) {
     return [circlePoints(r, 0, RING_SEGMENTS)]; // tangent
   }
-  const y = Math.sqrt(
-    Math.max(0, sphereRadius * sphereRadius - r * r),
+  const y = Math.sqrt(Math.max(0, sphereRadius * sphereRadius - r * r));
+  // The rendered cylinder is a finite tube: a circle above its rim is not a
+  // real intersection of the figure with the globe, so it must not be drawn.
+  const rings: Vec3[][] = [];
+  if (y <= surface.height / 2 + tolerance) {
+    rings.push(circlePoints(r, y, RING_SEGMENTS));
+    rings.push(circlePoints(r, -y, RING_SEGMENTS));
+  }
+  return rings;
+}
+
+/**
+ * Rings for projection parameters. Kept as the thin entry point for callers
+ * that only have the parameters; the 3D scene builds the surface once and
+ * calls `computeAuxSphereIntersectionsFromSurface` instead.
+ */
+export function computeAuxSphereIntersections(
+  params: ProjectionParams,
+  radius = RADIUS,
+): Vec3[][] {
+  return computeAuxSphereIntersectionsFromSurface(
+    computeAuxSurfaceParams(params, radius),
+    radius,
   );
-  return [
-    circlePoints(r, y, RING_SEGMENTS),
-    circlePoints(r, -y, RING_SEGMENTS),
-  ];
 }
 
 /** Closed circle of the given radius around `center` inside its own plane. */

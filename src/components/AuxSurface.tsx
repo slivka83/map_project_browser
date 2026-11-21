@@ -1,19 +1,17 @@
-import { useMemo } from 'react';
 import { Line } from '@react-three/drei';
 import { NEON_ORANGE } from '../constants/designTokens';
-import { computeAuxGraticule } from '../utils/auxSurface';
-import type { ProjectionParams } from '../domain/projection';
+import type { AuxGraticule } from '../utils/auxSurface';
 
 // Auxiliary (developable) surface, drawn as a fully transparent neon wireframe.
 // The wireframe is the projection's own graticule mapped onto the surface, so
 // the 3D figure and the 2D map always show exactly the same meridians and
 // parallels (the conic map keeps its flat sector cut, while the rolled cone is
 // a complete surface of revolution).
-export default function AuxSurface({ params }: { params: ProjectionParams }) {
-  const { meridians, parallels } = useMemo(
-    () => computeAuxGraticule(params),
-    [params],
-  );
+//
+// The graticule arrives already computed from the shared `SceneGeometry`: one
+// mapping for the surface, the rings and the rays.
+export default function AuxSurface({ graticule }: { graticule: AuxGraticule }) {
+  const { meridians, parallels } = graticule;
 
   return (
     <group>
