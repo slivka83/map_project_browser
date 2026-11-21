@@ -6,8 +6,9 @@ interface ElementSize {
 }
 
 /**
- * Track an element's content-box size. Falls back to a 0×0 size when the
- * element is not mounted yet; consumers choose their own first-paint fallback.
+ * Track an element's border-box size (including padding). Falls back to a 0×0
+ * size when the element is not mounted yet; consumers choose their own
+ * first-paint fallback.
  */
 export function useElementSize<T extends HTMLElement = HTMLDivElement>() {
   const ref = useRef<T>(null);

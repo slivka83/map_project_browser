@@ -78,7 +78,6 @@ function FigureFraming({ params, surface }: { params: ProjectionParams; surface:
     );
 
     camera.position.setLength(distance);
-    camera.lookAt(0, 0, 0);
     camera.updateMatrixWorld();
     framedFamily.current = params.family;
   }, [camera, params, surface, size.width, size.height]);
