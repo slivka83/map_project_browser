@@ -32,7 +32,8 @@ import {
   degToRad,
   safeWorldRadius,
 } from '../constants/geometry';
-import type { ProjectionParams } from '../domain/projection';import { conicStandardParallel, isConicCylinderLimit } from '../domain/parallels';
+import type { ProjectionParams } from '../domain/projection';
+import { conicStandardParallel, isConicCylinderLimit } from '../domain/parallels';
 import {
   angularDistanceDeg,
   createProjectionModel,
