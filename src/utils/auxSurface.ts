@@ -231,16 +231,10 @@ function coneParamsFromSurface(
 }
 
 /**
- * White lines drawn where the auxiliary figure actually meets the sphere:
- * 0, 1 or 2 full circles for a cylinder or a cone. An azimuthal plane shows the
- * real cut circle when `scaleFactor` pushed it into the globe, and the small
- * tangency marker at `scaleFactor = 1`, where the contact is a single point.
- * Uses the same normalized surface description as the rendered wireframe, so
- * rings and surface cannot disagree.
- */
-/**
  * White lines drawn where the auxiliary figure actually meets the sphere, for a
- * surface that was already built. Taking the descriptor (instead of raw
+ * surface that was already built: 0, 1 or 2 full circles for a cylinder or a
+ * cone, a real cut circle for an immersed azimuthal plane, or a small tangency
+ * marker when the plane is tangent. Taking the descriptor (instead of raw
  * parameters) keeps the rings tied to the very same surface the wireframe is
  * drawn from.
  */
