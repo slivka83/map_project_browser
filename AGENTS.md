@@ -97,6 +97,8 @@ These are the relations between the flat map and the 3D figure. If a change brea
 - **The reference latitude** (`model.referenceLatitude`) is where the local scale equals `MAP_SCALE`: `|φ₀|` for a cylinder, the signed standard parallel for a cone, the tangent point for an azimuthal map. The **anchor latitude** (`model.anchorLatitude`) is the map row pinned to the surface: the equator for a cylinder, the tangent circle for a cone. They differ on purpose — do not merge them.
 
 ## Gotchas an agent will likely miss
+- **The latitude slider's range depends on the family**: ±85° for a cylinder/cone, ±90° for an azimuthal map (`PHI_ORIGIN_RANGES`). Do not widen the slider back to ±90° for the band families: the projection would silently clamp to 85° while the slider showed the larger value.
+- **The reference latitude and the map anchor are different things** (`referenceLatitude` vs. `anchorLatitude`): the cylinder's map is anchored at the equator even though its reference parallel is `|φ₀|`. Both come from `domain/parallels.ts`.
 - **Native `<select>` popups ignore CSS `background` on most browsers (they render white).** Use `Dropdown.tsx`; do NOT replace it with a native `<select>`.
 - The three family buttons in `ControlPanel` are a single segmented control (overlapping borders via `-ml-px`, `z-10` on the active one) — keep the segmented look when editing.
 - The EPSG modal is a fixed `920px × 80vh` (capped by `max-w-[calc(100vw-2rem)]`) with `table-fixed` + `<colgroup>` so column widths never shift when filtering.
