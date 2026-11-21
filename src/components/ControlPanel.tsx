@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useState } from 'react';
 import { useAppStore } from '../store/useAppStore';
 import { useProjectionParams } from '../store/selectors';
 import {

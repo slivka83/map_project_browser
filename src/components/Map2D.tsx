@@ -11,6 +11,7 @@ import {
   makeFitTarget,
 } from '../utils/projection';
 import { computeAreaDistortion } from '../utils/areaDistortion';
+import { formatDistortion } from '../utils/formatDistortion';
 import { buildGraticule } from '../utils/graticule';
 import { computeTissotCircles } from '../utils/tissot';
 import { useElementSize } from '../hooks/useElementSize';
@@ -36,13 +37,7 @@ const containerStyle: CSSProperties = {
 const FALLBACK_WIDTH = 800;
 const FALLBACK_HEIGHT = 600;
 
-export function formatDistortion(value: number): string {
-  if (!Number.isFinite(value)) return '0';
-  if (value < 10) return value.toFixed(1);
-  return String(Math.round(value));
-}
-
-function OverlayButton({
+export function OverlayButton({
   label,
   active,
   onClick,

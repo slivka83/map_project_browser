@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen } from '@testing-library/react';
-import Map2D, { formatDistortion } from './Map2D';
+import Map2D from './Map2D';
 import { defaultParamsForFamily, useAppStore } from '../store/useAppStore';
 import type { FeatureCollection } from 'geojson';
 
@@ -225,24 +225,5 @@ describe('Map2D', () => {
     expect(useAppStore.getState().showTissot).toBe(true);
     expect(useAppStore.getState().detailedMap).toBe(true);
     expect(useAppStore.getState().showBorders).toBe(true);
-  });
-});
-
-describe('formatDistortion', () => {
-  it('keeps one decimal place for small non-zero values', () => {
-    expect(formatDistortion(0.1)).toBe('0.1');
-    expect(formatDistortion(0.49)).toBe('0.5');
-    expect(formatDistortion(0.5)).toBe('0.5');
-    expect(formatDistortion(9.9)).toBe('9.9');
-  });
-
-  it('rounds large values to integers', () => {
-    expect(formatDistortion(10)).toBe('10');
-    expect(formatDistortion(214.3)).toBe('214');
-  });
-
-  it('handles non-finite input safely', () => {
-    expect(formatDistortion(Number.NaN)).toBe('0');
-    expect(formatDistortion(Number.POSITIVE_INFINITY)).toBe('0');
   });
 });
