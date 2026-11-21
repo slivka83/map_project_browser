@@ -28,21 +28,35 @@ function GlobeShell() {
 
 function Graticule() {
   const lines = useMemo<Vec3[][]>(() => {
-    const result: Vec3[][] = [];
+    const raw: Vec3[][] = [];
     // -180 and +180 are the same meridian; stop before the duplicate.
     for (let lon = -180; lon < 180; lon += 30) {
       const points: Vec3[] = [];
       for (let lat = -90; lat <= 90; lat += 3) {
         points.push(lonLatToVec3(lon, lat));
       }
-      result.push(points);
+      raw.push(points);
     }
     for (const lat of [-60, -30, 0, 30, 60]) {
       const points: Vec3[] = [];
       for (let lon = -180; lon <= 180; lon += 3) {
         points.push(lonLatToVec3(lon, lat));
       }
-      result.push(points);
+      raw.push(points);
+    }
+
+    // Subdivide every straight chord into a great-circle arc so the graticule
+    // lies exactly on the sphere surface, matching the coastline handling.
+    const result: Vec3[][] = [];
+    for (const points of raw) {
+      const subdivided: Vec3[] = [points[0]];
+      for (let i = 1; i < points.length; i++) {
+        const arc = greatCircleArc(points[i - 1], points[i]);
+        for (let j = 1; j < arc.length; j++) {
+          subdivided.push(arc[j]);
+        }
+      }
+      result.push(subdivided);
     }
     return result;
   }, []);
@@ -63,8 +77,9 @@ function Graticule() {
   );
 }
 
-// One LineSegments2 object for every coastline edge: the 110m land layer has
-// hundreds of rings, and one draw call keeps the scene cheap.
+// One Line component with all coastline segments merged into a single draw
+// call: the 110m land layer has hundreds of rings, and one draw call keeps the
+// scene cheap.
 function Coastlines({ geoJson }: { geoJson: FeatureCollection }) {
   const segments = useMemo<Vec3[]>(() => {
     const result: Vec3[] = [];
