@@ -120,11 +120,10 @@ export function azimuthalPlaneRadiusFactor(
 function measureMapExtent(
   projection: GeoProjection,
   model: ProjectionModel,
-  anchorLat: number,
   sphereRadius: number,
 ): { min: number; max: number } {
   const band = model.band as LatitudeBand;
-  const anchor = projection([model.params.lambda0, anchorLat]);
+  const anchor = projection([model.params.lambda0, model.anchorLatitude]);
   if (
     !anchor ||
     !Number.isFinite(anchor[0]) ||
@@ -191,7 +190,7 @@ function buildSurface(
       east,
       north,
       // Side length: the fitted cap becomes a disk of radius f, so a square of
-      // side 2·R·f contains it with a small margin.
+      // side 2·R·f·AUX_SIZE_MARGIN contains it with a small margin.
       size:
         2 *
         sphereRadius *
@@ -207,12 +206,7 @@ function buildSurface(
     params.family === 'conic' && !isConicCylinderLimit(params.phiOrigin)
       ? conicStandardParallel(params.phiOrigin)
       : null;
-  const extent = measureMapExtent(
-    projection,
-    model,
-    model.anchorLatitude,
-    sphereRadius,
-  );
+  const extent = measureMapExtent(projection, model, sphereRadius);
 
   if (coneParallel !== null) {
     const sign: 1 | -1 = coneParallel < 0 ? -1 : 1;
