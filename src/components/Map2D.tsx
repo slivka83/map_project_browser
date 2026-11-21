@@ -6,8 +6,8 @@ import type { ProjectionParams } from '../domain/projection';
 import { GEO_DATA_ERROR, hasDrawableFeatures, selectMapLayers } from '../domain/geoData';
 import { useGeoData, useMapProjectionParams } from '../store/selectors';
 import {
+  createProjectionModel,
   fitProjectionToView,
-  getD3Projection,
   makeFitTarget,
 } from '../utils/projection';
 import { computeAreaDistortion } from '../utils/areaDistortion';
@@ -139,7 +139,8 @@ export default function Map2D() {
   );
 
   const { pathGenerator, graticulePath } = useMemo(() => {
-    const projection = getD3Projection(mapParams);
+    const model = createProjectionModel(mapParams);
+    const projection = model.projection;
     fitProjectionToView(projection, width, height, makeFitTarget(mapParams));
     const generator = d3Geo.geoPath().projection(projection);
     return {

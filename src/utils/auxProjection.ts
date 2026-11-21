@@ -13,6 +13,11 @@
 // 2D map is fitted to. Its height (cylinder), axial extent (cone) and the
 // plane's offset are derived from the same projection and the same fitted band
 // the 2D map uses, so no map point ever has to be pressed onto a rim.
+//
+// A third invariant, proved by the test suite: at the standard parallel the
+// map is isometric to the surface — the map's width there equals the
+// surface's circumference and the map's radial distance from the sector's
+// apex equals the slant distance along the cone's generator.
 
 import type { GeoProjection } from 'd3-geo';
 import {
@@ -28,13 +33,12 @@ import {
   radToDeg,
   safeWorldRadius,
 } from '../constants/geometry';
-import { normalizeProjectionParams } from '../domain/projection';
-import type { ProjectionParams } from '../domain/projection';
-import { conicStandardParallel, isConicCylinderLimit } from '../domain/parallels';
+import type { ProjectionParams } from '../domain/projection';import { conicStandardParallel, isConicCylinderLimit } from '../domain/parallels';
 import {
   angularDistanceDeg,
-  fitLatitudeBand,
-  getD3Projection,
+  createProjectionModel,
+  type LatitudeBand,
+  type ProjectionModel,
 } from './projection';
 import {
   computeCone,
@@ -115,12 +119,12 @@ export function azimuthalPlaneRadiusFactor(
  */
 function measureMapExtent(
   projection: GeoProjection,
-  params: ProjectionParams,
+  model: ProjectionModel,
   anchorLat: number,
   sphereRadius: number,
 ): { min: number; max: number } {
-  const band = fitLatitudeBand(params);
-  const anchor = projection([params.lambda0, anchorLat]);
+  const band = model.band as LatitudeBand;
+  const anchor = projection([model.params.lambda0, anchorLat]);
   if (
     !anchor ||
     !Number.isFinite(anchor[0]) ||
@@ -134,7 +138,7 @@ function measureMapExtent(
   let max = 0;
 
   const sample = (lat: number): void => {
-    const point = projection([params.lambda0, lat]);
+    const point = projection([model.params.lambda0, lat]);
     if (!point || !Number.isFinite(point[0]) || !Number.isFinite(point[1])) {
       return;
     }
@@ -163,15 +167,17 @@ function measureMapExtent(
 }
 
 /**
- * Build the auxiliary surface for normalized parameters. The projection is
- * passed in so the surface and the map are derived from exactly the same
- * object (and built only once per parameter change).
+ * Build the auxiliary surface for the model. The projection is passed in so
+ * the surface and the map are derived from exactly the same object (and built
+ * only once per parameter change).
  */
 function buildSurface(
-  params: ProjectionParams,
+  model: ProjectionModel,
   sphereRadius: number,
   projection: GeoProjection,
 ): AuxSurfaceParams {
+  const params = model.params;
+
   if (params.family === 'azimuthal') {
     const { center, normal, east, north } = computeTangentBasis(
       params.lambda0,
@@ -203,8 +209,8 @@ function buildSurface(
       : null;
   const extent = measureMapExtent(
     projection,
-    params,
-    coneParallel ?? 0,
+    model,
+    model.anchorLatitude,
     sphereRadius,
   );
 
@@ -260,12 +266,14 @@ export function computeAuxSurfaceParams(
   params: ProjectionParams,
   radius = RADIUS,
 ): AuxSurfaceParams {
-  const normalized = normalizeProjectionParams(params);
+  const model = createProjectionModel(params);
   const sphereRadius = safeWorldRadius(radius);
-  return buildSurface(normalized, sphereRadius, getD3Projection(normalized));
+  return buildSurface(model, sphereRadius, model.projection);
 }
 
 export interface SurfaceMapping {
+  /** The normalized model used to build the projection and the surface. */
+  model: ProjectionModel;
   /** Normalized parameters used to build the projection and the surface. */
   params: ProjectionParams;
   projection: GeoProjection;
@@ -289,10 +297,10 @@ export function createSurfaceMapping(
   params: ProjectionParams,
   radius = RADIUS,
 ): SurfaceMapping {
-  const normalized = normalizeProjectionParams(params);
+  const model = createProjectionModel(params);
   const sphereRadius = safeWorldRadius(radius);
-  const projection = getD3Projection(normalized);
-  const surface = buildSurface(normalized, sphereRadius, projection);
+  const projection = model.projection;
+  const surface = buildSurface(model, sphereRadius, projection);
   const worldPerPixel = sphereRadius / MAP_SCALE;
 
   const project = (lon: number, lat: number): Point | null => {
@@ -304,10 +312,7 @@ export function createSurfaceMapping(
 
   // Precompute the fitted region once; checking thousands of graticule points
   // must not re-normalize the parameters for every sample.
-  const band =
-    normalized.family === 'azimuthal'
-      ? null
-      : fitLatitudeBand(normalized);
+  const band = model.band;
   const inside = (lon: number, lat: number): boolean => {
     if (band) {
       return (
@@ -319,8 +324,8 @@ export function createSurfaceMapping(
       angularDistanceDeg(
         lon,
         lat,
-        normalized.lambda0,
-        normalized.phiOrigin,
+        model.params.lambda0,
+        model.params.phiOrigin,
       ) <=
       AZIMUTHAL_FIT_CAP_DEG + DEG_EPSILON
     );
@@ -329,13 +334,13 @@ export function createSurfaceMapping(
   let toWorld: (lon: number, lat: number) => Vec3 | null;
 
   if (surface.kind === 'cylinder') {
-    const anchor = project(normalized.lambda0, 0);
+    const anchor = project(model.params.lambda0, model.anchorLatitude);
     const anchorY = anchor?.[1] ?? 0;
     const halfHeight = surface.height / 2;
 
     toWorld = (lon, lat) => {
       if (!inside(lon, lat)) return null;
-      const projected = project(normalized.lambda0, lat);
+      const projected = project(model.params.lambda0, lat);
       if (!projected) return null;
       // The clamp is a safety net only: the cylinder is measured to hold the
       // whole fitted band, so no map point can reach the rim.
@@ -354,7 +359,7 @@ export function createSurfaceMapping(
   } else if (surface.kind === 'cone') {
     const standardParallelDeg =
       surface.sign * radToDeg(surface.standardParallelRad);
-    const anchor = project(normalized.lambda0, standardParallelDeg);
+    const anchor = project(model.params.lambda0, standardParallelDeg);
     const anchorY = anchor?.[1] ?? 0;
     const cosParallel = Math.cos(surface.standardParallelRad);
     const tanParallel = Math.tan(surface.standardParallelRad);
@@ -366,7 +371,7 @@ export function createSurfaceMapping(
       // The axial coordinate depends only on latitude. The central-meridian
       // radial distance is the map's radial coordinate, which is exactly the
       // slant distance along the cone's generator.
-      const projected = project(normalized.lambda0, lat);
+      const projected = project(model.params.lambda0, lat);
       if (!projected) return null;
       // Clamp only at the apex: the map never reaches the base rim (the cone
       // is measured to hold the whole fitted band), but it can never run past
@@ -388,7 +393,7 @@ export function createSurfaceMapping(
       ];
     };
   } else {
-    const center = project(normalized.lambda0, normalized.phiOrigin);
+    const center = project(model.params.lambda0, model.params.phiOrigin);
     const centerX = center?.[0] ?? VIEW_CENTER_X;
     const centerY = center?.[1] ?? VIEW_CENTER_Y;
     const halfSize = surface.size / 2;
@@ -421,5 +426,12 @@ export function createSurfaceMapping(
     };
   }
 
-  return { params: normalized, projection, surface, project, toWorld };
+  return {
+    model,
+    params: model.params,
+    projection,
+    surface,
+    project,
+    toWorld,
+  };
 }

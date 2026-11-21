@@ -16,9 +16,8 @@ import {
   radToDeg,
   safeWorldRadius,
 } from '../constants/geometry';
-import { normalizeProjectionParams } from '../domain/projection';
 import type { ProjectionParams } from '../domain/projection';
-import { fitLatitudeBand } from './projection';
+import { createProjectionModel, type LatitudeBand } from './projection';
 import {
   computeAuxSurfaceParams,
   createSurfaceMapping,
@@ -110,9 +109,10 @@ export function computeAuxGraticule(
   params: ProjectionParams,
   options: AuxGraticuleOptions = {},
 ): AuxGraticule {
-  const normalized = normalizeProjectionParams(params);
+  const model = createProjectionModel(params);
+  const normalized = model.params;
   const { surface, toWorld } = createSurfaceMapping(normalized);
-  const band = fitLatitudeBand(normalized);
+  const band = model.band as LatitudeBand;
 
   const meridianStep = positiveStep(
     options.meridianStepDeg,
@@ -128,12 +128,18 @@ export function computeAuxGraticule(
   );
 
   // Add the projection's natural reference parallel so the tangent/secant
-  // circle is always visible in the wireframe.
+  // circle is always visible in the wireframe. The value comes from the model,
+  // so it is the *clamped* standard parallel the surface was built from (a
+  // cone at φ₀ = 87° is a cone at 85°).
   const referenceParallels: number[] = [];
   if (surface.kind === 'cone' || surface.kind === 'plane') {
-    referenceParallels.push(normalized.phiOrigin);
-  } else {
-    const standardParallel = Math.abs(normalized.phiOrigin);
+    const reference =
+      surface.kind === 'cone'
+        ? surface.sign * radToDeg(surface.standardParallelRad)
+        : normalized.phiOrigin;
+    referenceParallels.push(reference);
+  } else if (model.standardParallelDeg !== null) {
+    const standardParallel = Math.abs(model.standardParallelDeg);
     if (standardParallel > GRATICULE_EPSILON) {
       referenceParallels.push(standardParallel, -standardParallel);
     }

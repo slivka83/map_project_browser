@@ -481,6 +481,8 @@ describe('computeCentralMeridianRays', () => {
           expect(range.maxLat).toBeLessThanOrEqual(phiOrigin + 100);
         } else if (family === 'conic' && Math.abs(phiOrigin) >= 10) {
           const band = fitLatitudeBand(params);
+          expect(band).not.toBeNull();
+          if (!band) continue;
           expect(range.minLat).toBeGreaterThanOrEqual(band.minLat);
           expect(range.maxLat).toBeLessThanOrEqual(band.maxLat);
         }

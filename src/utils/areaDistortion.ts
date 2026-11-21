@@ -11,16 +11,22 @@
 // positive percentage. Unlike the old "excess over the least-distorted cell"
 // metric, compression and stretching are both counted, so a secant projection
 // is at its true scale (0%) on its standard parallel.
+//
+// The sample cells tile the region the map is actually fitted to, so the
+// metric describes exactly what the user sees — including its outermost rows,
+// where the distortion is largest.
 
-import { CLIP_LAT, MAP_SCALE, degToRad } from '../constants/geometry';
+import { MAP_SCALE, degToRad } from '../constants/geometry';
 import {
   normalizeProjectionParams,
   type ProjectionParams,
 } from '../domain/projection';
 import {
+  createProjectionModel,
   fitLatitudeBand,
-  getD3Projection,
   isInsideFitTarget,
+  type LatitudeBand,
+  type ProjectionModel,
 } from './projection';
 
 const SAMPLE_STEP_DEG = 5;
@@ -28,7 +34,7 @@ const SAMPLE_HALF_SIZE_DEG = 0.1;
 const NOMINAL_AREA_SCALE = MAP_SCALE * MAP_SCALE;
 
 type Point = [number, number];
-type Projection = ReturnType<typeof getD3Projection>;
+type Projection = ReturnType<typeof createProjectionModel>['projection'];
 
 function orient(a: Point, b: Point, c: Point): number {
   return (b[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (b[1] - a[1]);
@@ -122,10 +128,11 @@ export function isCellInsideFitTarget(
   lat: number,
   halfSize: number,
 ): boolean {
-  if (params.family === 'azimuthal') {
+  const normalized = normalizeProjectionParams(params);
+  if (normalized.family === 'azimuthal') {
     for (const dLon of [-halfSize, halfSize]) {
       for (const dLat of [-halfSize, halfSize]) {
-        if (!isInsideFitTarget(params, lon + dLon, lat + dLat)) {
+        if (!isInsideFitTarget(normalized, lon + dLon, lat + dLat)) {
           return false;
         }
       }
@@ -133,15 +140,54 @@ export function isCellInsideFitTarget(
     return true;
   }
 
-  const band = fitLatitudeBand(params);
+  const band = fitLatitudeBand(normalized) as LatitudeBand;
   const tolerance = 1e-9;
   return (
     // Keep calling isInsideFitTarget for the band families too: it is the
     // documented predicate, and tests replace it to simulate an empty sample.
-    isInsideFitTarget(params, lon, lat) &&
+    isInsideFitTarget(normalized, lon, lat) &&
     lat - halfSize >= band.minLat - tolerance &&
     lat + halfSize <= band.maxLat + tolerance
   );
+}
+
+/**
+ * Latitude rows sampled by the metric.
+ *
+ * The rows are spread evenly over the fitted band and include its outermost
+ * rows, because those carry the largest distortion and a metric that skipped
+ * them would understate what the user sees. For the azimuthal family the rows
+ * span the cap's latitude range; the cells that stick out of the cap are
+ * dropped by `isCellInsideFitTarget`.
+ */
+export function areaDistortionSampleLatitudes(
+  model: ProjectionModel,
+): number[] {
+  const half = SAMPLE_HALF_SIZE_DEG;
+  let minLat: number;
+  let maxLat: number;
+
+  if (model.band) {
+    minLat = model.band.minLat;
+    maxLat = model.band.maxLat;
+  } else {
+    const centre = model.params.phiOrigin;
+    const cap = model.capRadiusDeg ?? 0;
+    minLat = Math.max(-90, centre - cap);
+    maxLat = Math.min(90, centre + cap);
+  }
+
+  const usable = maxLat - minLat - 2 * half;
+  if (!(usable > 0)) return [];
+
+  const count = Math.max(1, Math.round(usable / SAMPLE_STEP_DEG));
+  const step = count > 1 ? usable / (count - 1) : 0;
+
+  const latitudes: number[] = [];
+  for (let index = 0; index < count; index++) {
+    latitudes.push(minLat + half + index * step);
+  }
+  return latitudes;
 }
 
 /**
@@ -152,25 +198,48 @@ export function isCellInsideFitTarget(
  * display a misleading “0% distortion” even though nothing was measured.
  *
  * The metric is always measured on the raw `MAP_SCALE` projection, not on the
- * fitted one: the nominal area `MAP_SCALE²` would otherwise no longer match the
- * projection's actual reference scale.
+ * fitted one: the nominal area `MAP_SCALE²` would otherwise no longer match
+ * the projection's actual reference scale.
  */
 export function computeAreaDistortion(
   params: ProjectionParams,
 ): number | null {
   const normalized = normalizeProjectionParams(params);
-  const projection = getD3Projection(normalized);
+  const model = createProjectionModel(normalized);
+  const projection = model.projection;
   const skipSeam = normalized.family !== 'azimuthal';
+
+  // The same predicate the exported helper uses, but with the model's band
+  // resolved once instead of per sample.
+  const half = SAMPLE_HALF_SIZE_DEG;
+  const band = model.band;
+  const cellInside = (lon: number, lat: number): boolean => {
+    if (!band) {
+      for (const dLon of [-half, half]) {
+        for (const dLat of [-half, half]) {
+          if (!isInsideFitTarget(normalized, lon + dLon, lat + dLat)) {
+            return false;
+          }
+        }
+      }
+      return true;
+    }
+    const tolerance = 1e-9;
+    return (
+      isInsideFitTarget(normalized, lon, lat) &&
+      lat - half >= band.minLat - tolerance &&
+      lat + half <= band.maxLat + tolerance
+    );
+  };
 
   let numerator = 0;
   let denominator = 0;
 
-  for (let lat = -CLIP_LAT; lat <= CLIP_LAT; lat += SAMPLE_STEP_DEG) {
+  for (const lat of areaDistortionSampleLatitudes(model)) {
     const south = lat - SAMPLE_HALF_SIZE_DEG;
     const north = lat + SAMPLE_HALF_SIZE_DEG;
     // A cell entirely inside the sphere is required for the exact spherical
-    // area formula. With CLIP_LAT = 85 this is always true; the guard keeps the
-    // metric safe if the clip is ever widened.
+    // area formula.
     if (south < -90 || north > 90) continue;
 
     for (let lon = -180; lon < 180; lon += SAMPLE_STEP_DEG) {
@@ -184,14 +253,7 @@ export function computeAreaDistortion(
       ) {
         continue;
       }
-      if (
-        !isCellInsideFitTarget(
-          normalized,
-          lon,
-          lat,
-          SAMPLE_HALF_SIZE_DEG,
-        )
-      ) {
+      if (!cellInside(lon, lat)) {
         continue;
       }
 

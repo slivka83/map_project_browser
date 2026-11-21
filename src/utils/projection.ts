@@ -1,5 +1,14 @@
 // The single place where (family × distortion) becomes a D3 projection, plus
 // the finite region the 2D map is fitted to.
+//
+// Everything downstream — the 2D map, the auxiliary surface, the wireframe,
+// the ray fan and the area-distortion metric — derives from one
+// `ProjectionModel`, so the map and the 3D figure can never disagree about
+// the standard parallel, the reference point or the fitted region.
+//
+// The cheap geographic predicates (`fitLatitudeBand`, `isInsideFitTarget`,
+// `rayLatitudeRange`) deliberately do **not** build a projection: the
+// distortion metric calls them thousands of times.
 
 import * as d3Geo from 'd3-geo';
 import type { GeoConicProjection, GeoProjection } from 'd3-geo';
@@ -11,7 +20,10 @@ import {
 import {
   conicStandardParallel,
   cylindricalStandardParallel,
+  familyStandardParallel,
   isConicCylinderLimit,
+  mapAnchorLatitude,
+  referenceLatitude,
 } from '../domain/parallels';
 import {
   AZIMUTHAL_FIT_CAP_DEG,
@@ -76,22 +88,86 @@ function makeCylindricalProjection(
     .scale(MAP_SCALE);
 }
 
+export interface LatitudeBand {
+  minLat: number;
+  maxLat: number;
+}
+
+const FIT_TARGET_LON_STEP = 5;
+const GEO_CIRCLE_PRECISION = 1;
+
 /**
- * Map (family × distortion) to a D3 projection. Cylindrical and conic
- * projections are normal-aspect (longitude rotation only); azimuthal
- * projections rotate latitude as well so the tangent point becomes the centre.
- *
- * Inputs are normalized first: direct callers cannot inject NaN or an
- * out-of-range angle and get a broken projection.
+ * Latitude band of the band families. The cylindrical family uses the full
+ * clipped `±85°` band; the conic family uses a band centred on its signed
+ * standard parallel; the conic cylinder limit falls back to the cylindrical
+ * band.
+ */
+function latitudeBandFor(
+  family: ProjectionParams['family'],
+  phiOrigin: number,
+): LatitudeBand {
+  if (family === 'conic' && !isConicCylinderLimit(phiOrigin)) {
+    const parallel = conicStandardParallel(phiOrigin);
+    return {
+      minLat: Math.max(-CLIP_LAT, parallel - CONIC_FIT_SPAN_DEG),
+      maxLat: Math.min(CLIP_LAT, parallel + CONIC_FIT_SPAN_DEG),
+    };
+  }
+  return { minLat: -CLIP_LAT, maxLat: CLIP_LAT };
+}
+
+/**
+ * Everything the rest of the application needs to know about one projection:
+ * the normalized parameters, the raw d3 projection and the geographic
+ * landmarks the 3D figure is built from.
+ */
+export interface ProjectionModel {
+  /** Normalized parameters (clamped, finite, family/distortion validated). */
+  readonly params: ProjectionParams;
+  /** Raw D3 projection: `scale(MAP_SCALE)`, rotated, centred, translated. */
+  readonly projection: GeoProjection;
+  /**
+   * Latitude where the local linear scale equals `MAP_SCALE`: the standard
+   * parallel for a cylinder/cone, the tangent point for an azimuthal map.
+   */
+  readonly referenceLatitude: number;
+  /**
+   * Signed standard parallel of the family (the magnitude for a cylinder, the
+   * signed value for a cone). `null` for the azimuthal family, which has a
+   * tangent point instead of a standard parallel.
+   */
+  readonly standardParallelDeg: number | null;
+  /**
+   * Latitude band the map is fitted to. `null` for the azimuthal family,
+   * which is fitted to a spherical cap instead.
+   */
+  readonly band: LatitudeBand | null;
+  /**
+   * Angular radius of the fitted spherical cap. `null` for the band families.
+   */
+  readonly capRadiusDeg: number | null;
+  /**
+   * Latitude of the flat-map row pinned to a fixed height on the auxiliary
+   * surface (the equator for a cylinder, the tangent circle for a cone).
+   */
+  readonly anchorLatitude: number;
+}
+
+/**
+ * Build the model for the given parameters. Inputs are normalized first:
+ * direct callers cannot inject NaN or an out-of-range angle and get a broken
+ * projection.
  *
  * The raw projection is normalized so its local linear scale at the natural
  * reference point (equator / standard parallel / tangent point) is MAP_SCALE.
  * The 2D map later fits it to the viewport; the rays and the distortion metric
  * use the raw scale directly.
  */
-export function getD3Projection(state: ProjectionParams): GeoProjection {
-  const { family, distortion, lambda0, phiOrigin } =
-    normalizeProjectionParams(state);
+export function createProjectionModel(
+  state: ProjectionParams,
+): ProjectionModel {
+  const params = normalizeProjectionParams(state);
+  const { family, distortion, lambda0, phiOrigin } = params;
 
   let projection: GeoProjection;
 
@@ -125,64 +201,40 @@ export function getD3Projection(state: ProjectionParams): GeoProjection {
     projection.rotate([-lambda0, 0]);
   }
 
-  return projection
-    .center([0, 0])
-    .translate([VIEW_CENTER_X, VIEW_CENTER_Y]);
-}
+  projection.center([0, 0]).translate([VIEW_CENTER_X, VIEW_CENTER_Y]);
 
-// ---------------------------------------------------------------------------
-// Fit target
-// ---------------------------------------------------------------------------
+  const isAzimuthal = family === 'azimuthal';
 
-export interface LatitudeBand {
-  minLat: number;
-  maxLat: number;
-}
-
-const FIT_TARGET_LON_STEP = 5;
-const GEO_CIRCLE_PRECISION = 1;
-
-export function fitLatitudeBand(params: ProjectionParams): LatitudeBand {
-  const { family, phiOrigin } = normalizeProjectionParams(params);
-  if (family === 'conic' && !isConicCylinderLimit(phiOrigin)) {
-    const parallel = conicStandardParallel(phiOrigin);
-    return {
-      minLat: Math.max(-CLIP_LAT, parallel - CONIC_FIT_SPAN_DEG),
-      maxLat: Math.min(CLIP_LAT, parallel + CONIC_FIT_SPAN_DEG),
-    };
-  }
-  return { minLat: -CLIP_LAT, maxLat: CLIP_LAT };
+  return {
+    params,
+    projection,
+    referenceLatitude: referenceLatitude(family, phiOrigin),
+    standardParallelDeg: familyStandardParallel(family, phiOrigin),
+    band: isAzimuthal ? null : latitudeBandFor(family, phiOrigin),
+    capRadiusDeg: isAzimuthal ? AZIMUTHAL_FIT_CAP_DEG : null,
+    anchorLatitude: mapAnchorLatitude(family, phiOrigin),
+  };
 }
 
 /**
- * Latitude range of the central-meridian ray fan: the intersection of the
- * region the map is fitted to (a latitude band or a spherical cap) with the
- * pole-free ray range. Rays outside the fitted region would point at a part
- * of the surface the 2D map does not show, so the fan would no longer explain
- * the visible map.
- *
- * Returns `null` when the intersection is empty: no ray can honestly be
- * drawn then, and the caller must draw none rather than fall back to some
- * arbitrary range. With the current fit spans (75°/100° against a ±85°
- * pole-free band) the intersection is never empty, but the contract stays
- * explicit instead of relying on that.
+ * Map (family × distortion) to a D3 projection. Cylindrical and conic
+ * projections are normal-aspect (longitude rotation only); azimuthal
+ * projections rotate latitude as well so the tangent point becomes the centre.
  */
-export function rayLatitudeRange(
+export function getD3Projection(state: ProjectionParams): GeoProjection {
+  return createProjectionModel(state).projection;
+}
+
+/**
+ * Latitude band the 2D map is fitted to, or `null` for the azimuthal family,
+ * which is fitted to a spherical cap instead of a band.
+ */
+export function fitLatitudeBand(
   params: ProjectionParams,
 ): LatitudeBand | null {
-  const normalized = normalizeProjectionParams(params);
-  const range =
-    normalized.family === 'azimuthal'
-      ? {
-          minLat: normalized.phiOrigin - AZIMUTHAL_FIT_CAP_DEG,
-          maxLat: normalized.phiOrigin + AZIMUTHAL_FIT_CAP_DEG,
-        }
-      : fitLatitudeBand(normalized);
-
-  const minLat = Math.max(-RAY_LAT_MAX, range.minLat);
-  const maxLat = Math.min(RAY_LAT_MAX, range.maxLat);
-  if (!(minLat < maxLat)) return null;
-  return { minLat, maxLat };
+  const { family, phiOrigin } = normalizeProjectionParams(params);
+  if (family === 'azimuthal') return null;
+  return latitudeBandFor(family, phiOrigin);
 }
 
 function makeLatitudeBand({ minLat, maxLat }: LatitudeBand): Polygon {
@@ -220,7 +272,7 @@ export function makeFitTarget(params: ProjectionParams): Polygon {
       .precision(GEO_CIRCLE_PRECISION)();
   }
 
-  return makeLatitudeBand(fitLatitudeBand(normalized));
+  return makeLatitudeBand(latitudeBandFor(normalized.family, normalized.phiOrigin));
 }
 
 /** Great-circle angular distance between two geographic points, in degrees. */
@@ -248,23 +300,49 @@ export function isInsideFitTarget(
   lon: number,
   lat: number,
 ): boolean {
-  const normalized = normalizeProjectionParams(params);
-  if (normalized.family === 'azimuthal') {
+  const { family, lambda0, phiOrigin } = normalizeProjectionParams(params);
+  if (family === 'azimuthal') {
     return (
-      angularDistanceDeg(
-        lon,
-        lat,
-        normalized.lambda0,
-        normalized.phiOrigin,
-      ) <=
+      angularDistanceDeg(lon, lat, lambda0, phiOrigin) <=
       AZIMUTHAL_FIT_CAP_DEG + DEG_EPSILON
     );
   }
 
-  const band = fitLatitudeBand(normalized);
+  const band = latitudeBandFor(family, phiOrigin);
   return (
     lat >= band.minLat - DEG_EPSILON && lat <= band.maxLat + DEG_EPSILON
   );
+}
+
+/**
+ * Latitude range of the central-meridian ray fan: the intersection of the
+ * region the map is fitted to (a latitude band or a spherical cap) with the
+ * pole-free ray range. Rays outside the fitted region would point at a part
+ * of the surface the 2D map does not show, so the fan would no longer explain
+ * the visible map.
+ *
+ * Returns `null` when the intersection is empty: no ray can honestly be
+ * drawn then, and the caller must draw none rather than fall back to some
+ * arbitrary range. With the current fit spans (75°/100° against a ±85°
+ * pole-free band) the intersection is never empty, but the contract stays
+ * explicit instead of relying on that.
+ */
+export function rayLatitudeRange(
+  params: ProjectionParams,
+): LatitudeBand | null {
+  const { family, phiOrigin } = normalizeProjectionParams(params);
+  const range =
+    family === 'azimuthal'
+      ? {
+          minLat: phiOrigin - AZIMUTHAL_FIT_CAP_DEG,
+          maxLat: phiOrigin + AZIMUTHAL_FIT_CAP_DEG,
+        }
+      : latitudeBandFor(family, phiOrigin);
+
+  const minLat = Math.max(-RAY_LAT_MAX, range.minLat);
+  const maxLat = Math.min(RAY_LAT_MAX, range.maxLat);
+  if (!(minLat < maxLat)) return null;
+  return { minLat, maxLat };
 }
 
 /**

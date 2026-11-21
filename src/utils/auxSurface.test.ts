@@ -22,6 +22,7 @@ import {
 import { createSurfaceMapping } from './auxProjection';
 import type { AuxSurfaceParams } from './auxProjection';
 import { fitLatitudeBand, getD3Projection } from './projection';
+import type { LatitudeBand } from './projection';
 import { lonLatToVec3, type Vec3 } from './sphereGeometry';
 import type { ProjectionParams } from '../domain/projection';
 
@@ -83,6 +84,14 @@ const makeParams = (
   scaleFactor: 1,
   ...over,
 });
+
+// The band families always have a fitted latitude band; the azimuthal family
+// is fitted to a spherical cap instead and has none.
+const bandOf = (params: ProjectionParams): LatitudeBand => {
+  const band = fitLatitudeBand(params);
+  if (!band) throw new Error(`expected a latitude band for ${params.family}`);
+  return band;
+};
 
 function azimuth(point: Vec3): number {
   return Math.atan2(point[0], point[2]);
@@ -451,7 +460,7 @@ describe('the auxiliary surface contains the fitted map', () => {
       const label = `${params.family}/${params.distortion}/${params.phiOrigin}/${params.scaleFactor}`;
       const surface = computeAuxSurfaceParams(params);
       const mapping = createSurfaceMapping(params);
-      const band = fitLatitudeBand(params);
+      const band = bandOf(params);
 
       for (let i = 0; i <= 30; i++) {
         const lat =
@@ -521,7 +530,7 @@ describe('the auxiliary surface contains the fitted map', () => {
         const surface = computeAuxSurfaceParams(params);
         if (surface.kind !== 'cone') throw new Error(`expected cone ${label}`);
         const mapping = createSurfaceMapping(params);
-        const band = fitLatitudeBand(params);
+        const band = bandOf(params);
         const farLat = phiOrigin >= 0 ? band.minLat : band.maxLat;
         const point = mapping.toWorld(0, farLat);
         expect(point, label).not.toBeNull();
@@ -569,7 +578,7 @@ describe('the auxiliary surface contains the fitted map', () => {
       // −|φ₀|), exactly like buildSurface does.
       const projection = getD3Projection(params);
       const anchor = projection([0, phiOrigin]) as [number, number];
-      const band = fitLatitudeBand(params);
+      const band = bandOf(params);
       const farLat = phiOrigin >= 0 ? band.minLat : band.maxLat;
       const far = projection([0, farLat]) as [number, number];
       const slant = Math.abs(far[1] - anchor[1]) * (RADIUS / MAP_SCALE);
