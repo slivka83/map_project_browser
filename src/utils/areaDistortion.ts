@@ -20,7 +20,11 @@
 // metric, compression and stretching are both counted, so a secant projection
 // is at its true scale (0%) on its standard parallel.
 
-import { MAP_SCALE, degToRad } from '../constants/geometry';
+import {
+  MAP_SCALE,
+  degToRad,
+  normalizeLongitude,
+} from '../constants/geometry';
 import {
   normalizeProjectionParams,
   type ProjectionParams,
@@ -112,10 +116,6 @@ export function measureLocalAreaScale(
   if (!Number.isFinite(trueArea) || trueArea <= 0) return null;
 
   return projectedArea / trueArea;
-}
-
-function normalizeLongitude(deg: number): number {
-  return (((deg + 180) % 360) + 360) % 360 - 180;
 }
 
 // Cylindrical and conic projections cut at the antimeridian of the rotated

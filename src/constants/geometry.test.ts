@@ -16,6 +16,7 @@ import {
   VIEW_CENTER_Y,
   clamp,
   degToRad,
+  normalizeLongitude,
   radToDeg,
 } from './geometry';
 
@@ -31,6 +32,16 @@ describe('clamp / angle helpers', () => {
       expect(radToDeg(degToRad(deg))).toBeCloseTo(deg, 12);
     }
     expect(degToRad(180)).toBeCloseTo(Math.PI, 12);
+  });
+
+  it('wraps longitudes to [-180, 180)', () => {
+    expect(normalizeLongitude(0)).toBe(0);
+    expect(normalizeLongitude(180)).toBe(-180);
+    expect(normalizeLongitude(-180)).toBe(-180);
+    expect(normalizeLongitude(370)).toBe(10);
+    expect(normalizeLongitude(-370)).toBe(-10);
+    expect(normalizeLongitude(540)).toBe(-180);
+    expect(normalizeLongitude(-540)).toBe(-180);
   });
 });
 

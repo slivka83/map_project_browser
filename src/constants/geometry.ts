@@ -98,6 +98,15 @@ export const degToRad = (deg: number): number => (deg * Math.PI) / 180;
 export const radToDeg = (rad: number): number => (rad * 180) / Math.PI;
 
 /**
+ * Wrap a longitude (or longitude difference) to the half-open interval
+ * [-180, 180). This keeps antimeridian checks and seam detection consistent
+ * across the codebase.
+ */
+export function normalizeLongitude(deg: number): number {
+  return (((deg + 180) % 360) + 360) % 360 - 180;
+}
+
+/**
  * Tolerance (in degrees) used when deciding whether a geographic point still
  * belongs to the fitted band/cap. Shared by the projection fit predicates so
  * `isInsideFitTarget` and the surface mapping can never disagree.
