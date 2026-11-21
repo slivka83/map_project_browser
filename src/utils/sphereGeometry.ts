@@ -145,20 +145,20 @@ export function computeTangentBasis(
   };
 }
 
-// A full circle of constant latitude on a surface of revolution. `lonOffset`
-// rotates the seam without changing the circle itself.
+// A full circle of constant latitude on a surface of revolution. `radOffset`
+// rotates the seam (in radians) without changing the circle itself.
 export function circlePoints(
   radius: number,
   y: number,
   segments = RING_SEGMENTS,
-  lonOffset = 0,
+  radOffset = 0,
 ): Vec3[] {
   const count = Number.isFinite(segments)
     ? Math.max(1, Math.floor(segments))
     : RING_SEGMENTS;
   const points: Vec3[] = [];
   for (let i = 0; i <= count; i++) {
-    const lon = lonOffset + (i / count) * Math.PI * 2;
+    const lon = radOffset + (i / count) * Math.PI * 2;
     points.push([radius * Math.sin(lon), y, radius * Math.cos(lon)]);
   }
   return points;
@@ -286,7 +286,8 @@ export function computeCone(
   // `heightFromMap` is bounded by construction (`mapDrop` comes from a finite
   // fitted band), so the cone grows to hold the whole map and this cap never
   // truncates it for any real parameters — see the "never presses a map point
-  // onto the rim" grid test. It only guards a pathological caller reach.
+  // onto the rim" grid test. It only guards against a pathological caller
+  // reach.
   const maxHeight = (CONE_MAX_RADIUS_FACTOR * sphereRadius) / tan;
   const height = Math.min(
     Math.max(heightFromBase, heightFromMap),

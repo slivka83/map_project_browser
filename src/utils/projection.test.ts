@@ -270,7 +270,7 @@ describe('getD3Projection', () => {
           const east = projection([17 + h, phiOrigin]) as [number, number];
           const north = projection([17, phiOrigin + h]) as [number, number];
           const cosLat = Math.cos((phiOrigin * Math.PI) / 180);
-          const trueEast = ((h * Math.PI) / 180) * cosLat;
+          const trueEast = (h * Math.PI / 180) * cosLat;
           const trueNorth = (h * Math.PI) / 180;
 
           if (Math.abs(cosLat) > 1e-6) {
