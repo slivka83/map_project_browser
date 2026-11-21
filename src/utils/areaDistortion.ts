@@ -12,9 +12,9 @@
 // metric, compression and stretching are both counted, so a secant projection
 // is at its true scale (0%) on its standard parallel.
 //
-// The sample cells tile the region the map is actually fitted to, so the
-// metric describes exactly what the user sees — including its outermost rows,
-// where the distortion is largest.
+// The sample rows spread over the region the map is actually fitted to, so
+// the metric describes exactly what the user sees — including its outermost
+// rows, where the distortion is largest.
 
 import { MAP_SCALE, degToRad } from '../constants/geometry';
 import {
@@ -121,15 +121,18 @@ function isNearProjectionSeam(
  * A sample cell must lie completely inside the fitted region. Checking only
  * its centre would include a 0.1° strip beyond the ±85° band or beyond the
  * azimuthal cap, contradicting the “same region as the map” definition.
+ *
+ * `band` is `null` for the azimuthal family, which is fitted to a spherical
+ * cap: there the four corners of the cell are checked instead.
  */
-export function isCellInsideFitTarget(
-  params: ProjectionParams,
+function cellFits(
+  normalized: ProjectionParams,
+  band: LatitudeBand | null,
   lon: number,
   lat: number,
   halfSize: number,
 ): boolean {
-  const normalized = normalizeProjectionParams(params);
-  if (normalized.family === 'azimuthal') {
+  if (!band) {
     for (const dLon of [-halfSize, halfSize]) {
       for (const dLat of [-halfSize, halfSize]) {
         if (!isInsideFitTarget(normalized, lon + dLon, lat + dLat)) {
@@ -140,7 +143,6 @@ export function isCellInsideFitTarget(
     return true;
   }
 
-  const band = fitLatitudeBand(normalized) as LatitudeBand;
   const tolerance = 1e-9;
   return (
     // Keep calling isInsideFitTarget for the band families too: it is the
@@ -148,6 +150,22 @@ export function isCellInsideFitTarget(
     isInsideFitTarget(normalized, lon, lat) &&
     lat - halfSize >= band.minLat - tolerance &&
     lat + halfSize <= band.maxLat + tolerance
+  );
+}
+
+export function isCellInsideFitTarget(
+  params: ProjectionParams,
+  lon: number,
+  lat: number,
+  halfSize: number,
+): boolean {
+  const normalized = normalizeProjectionParams(params);
+  return cellFits(
+    normalized,
+    fitLatitudeBand(normalized),
+    lon,
+    lat,
+    halfSize,
   );
 }
 
@@ -213,24 +231,8 @@ export function computeAreaDistortion(
   // resolved once instead of per sample.
   const half = SAMPLE_HALF_SIZE_DEG;
   const band = model.band;
-  const cellInside = (lon: number, lat: number): boolean => {
-    if (!band) {
-      for (const dLon of [-half, half]) {
-        for (const dLat of [-half, half]) {
-          if (!isInsideFitTarget(normalized, lon + dLon, lat + dLat)) {
-            return false;
-          }
-        }
-      }
-      return true;
-    }
-    const tolerance = 1e-9;
-    return (
-      isInsideFitTarget(normalized, lon, lat) &&
-      lat - half >= band.minLat - tolerance &&
-      lat + half <= band.maxLat + tolerance
-    );
-  };
+  const cellInside = (lon: number, lat: number): boolean =>
+    cellFits(normalized, band, lon, lat, half);
 
   let numerator = 0;
   let denominator = 0;

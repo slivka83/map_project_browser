@@ -30,7 +30,6 @@ import {
   VIEW_CENTER_Y,
   clamp,
   degToRad,
-  radToDeg,
   safeWorldRadius,
 } from '../constants/geometry';
 import type { ProjectionParams } from '../domain/projection';import { conicStandardParallel, isConicCylinderLimit } from '../domain/parallels';
@@ -357,9 +356,9 @@ export function createSurfaceMapping(
       ];
     };
   } else if (surface.kind === 'cone') {
-    const standardParallelDeg =
-      surface.sign * radToDeg(surface.standardParallelRad);
-    const anchor = project(model.params.lambda0, standardParallelDeg);
+    // The cone's map is anchored at its tangent circle — the signed standard
+    // parallel — which is where the flat map keeps its true scale.
+    const anchor = project(model.params.lambda0, model.anchorLatitude);
     const anchorY = anchor?.[1] ?? 0;
     const cosParallel = Math.cos(surface.standardParallelRad);
     const tanParallel = Math.tan(surface.standardParallelRad);
