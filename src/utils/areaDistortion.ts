@@ -3,18 +3,22 @@
 // Every projection in projection.ts is normalized so its local linear scale at
 // the natural reference point (equator / standard parallel / tangent point) is
 // MAP_SCALE. The nominal local area scale is therefore MAP_SCALE². For each
-// sampled cell we compare the projected area with the true spherical area and
-// average the absolute relative deviation, weighted by the cell's exact
-// spherical area (sin φ_north − sin φ_south).
+// sample we compare the projected area with the true spherical area and
+// average the absolute relative deviation, weighted by the exact spherical
+// area (sin φ_north − sin φ_south) of the strip the sample stands for.
+//
+// The samples **tile** the fitted region: the latitude rows are strips of at
+// most half a degree covering the band/cap from edge to edge. A weighted mean
+// over a tiling is a midpoint quadrature of the exact area-weighted mean over
+// the region, so the metric converges to the documented quantity instead of
+// overshooting it wherever the distortion piles up at the edges — the old 5°
+// row grid reported ≈270% for Mercator over ±85° where the exact mean is
+// ≈214%. The outermost rows carry the largest distortion and are included.
 //
 // Equal-area projections report ~0%. Conformal/equidistant projections report a
 // positive percentage. Unlike the old "excess over the least-distorted cell"
 // metric, compression and stretching are both counted, so a secant projection
 // is at its true scale (0%) on its standard parallel.
-//
-// The sample rows spread over the region the map is actually fitted to, so
-// the metric describes exactly what the user sees — including its outermost
-// rows, where the distortion is largest.
 
 import { MAP_SCALE, degToRad } from '../constants/geometry';
 import {
@@ -31,6 +35,14 @@ import {
 
 const SAMPLE_STEP_DEG = 5;
 const SAMPLE_HALF_SIZE_DEG = 0.1;
+/**
+ * Latitude rows tile the fitted range in strips of at most this many degrees.
+ * Fine enough that the weighted mean over the samples is an accurate
+ * quadrature of the area-weighted mean over the region: the integrand
+ * |ratio − 1|·cos φ grows sharply towards the edges of a band like ±85°, and a
+ * coarse row grid overstates it (5° rows overshot Mercator by ~26%).
+ */
+const SAMPLE_ROW_STEP_DEG = 0.5;
 const NOMINAL_AREA_SCALE = MAP_SCALE * MAP_SCALE;
 
 type Point = [number, number];
@@ -172,16 +184,27 @@ export function isCellInsideFitTarget(
 /**
  * Latitude rows sampled by the metric.
  *
- * The rows are spread evenly over the fitted band and include its outermost
- * rows, because those carry the largest distortion and a metric that skipped
- * them would understate what the user sees. For the azimuthal family the rows
- * span the cap's latitude range; the cells that stick out of the cap are
- * dropped by `isCellInsideFitTarget`.
+ * The rows are strip centres that tile the fitted latitude range (the band, or
+ * the cap's latitude span) with strips of at most `SAMPLE_ROW_STEP_DEG`. The
+ * tiling reaches both edges, so the outermost rows — which carry the largest
+ * distortion — are measured too, and the weighted mean over the samples
+ * converges to the exact area-weighted mean over the region instead of
+ * depending on where the sample grid happens to fall.
  */
 export function areaDistortionSampleLatitudes(
   model: ProjectionModel,
 ): number[] {
-  const half = SAMPLE_HALF_SIZE_DEG;
+  return sampleRowsFor(model)?.centres ?? [];
+}
+
+interface SampleRows {
+  /** Height (degrees) of the latitude strip each row represents. */
+  stripHeight: number;
+  /** Strip centres, spread evenly over the fitted latitude range. */
+  centres: number[];
+}
+
+function sampleRowsFor(model: ProjectionModel): SampleRows | null {
   let minLat: number;
   let maxLat: number;
 
@@ -195,17 +218,16 @@ export function areaDistortionSampleLatitudes(
     maxLat = Math.min(90, centre + cap);
   }
 
-  const usable = maxLat - minLat - 2 * half;
-  if (!(usable > 0)) return [];
+  const range = maxLat - minLat;
+  if (!(range > 0)) return null;
 
-  const count = Math.max(1, Math.round(usable / SAMPLE_STEP_DEG));
-  const step = count > 1 ? usable / (count - 1) : 0;
-
-  const latitudes: number[] = [];
+  const count = Math.max(1, Math.ceil(range / SAMPLE_ROW_STEP_DEG));
+  const stripHeight = range / count;
+  const centres: number[] = [];
   for (let index = 0; index < count; index++) {
-    latitudes.push(minLat + half + index * step);
+    centres.push(minLat + (index + 0.5) * stripHeight);
   }
-  return latitudes;
+  return { stripHeight, centres };
 }
 
 /**
@@ -218,6 +240,11 @@ export function areaDistortionSampleLatitudes(
  * The metric is always measured on the raw `MAP_SCALE` projection, not on the
  * fitted one: the nominal area `MAP_SCALE²` would otherwise no longer match
  * the projection's actual reference scale.
+ *
+ * Each sample carries the exact spherical area of the latitude strip it tiles
+ * (the Δλ factor is common to every sample and cancels), so the weighted mean
+ * over the samples converges to the exact area-weighted mean of `|ratio − 1|`
+ * over the fitted region.
  */
 export function computeAreaDistortion(
   params: ProjectionParams,
@@ -234,12 +261,15 @@ export function computeAreaDistortion(
   const cellInside = (lon: number, lat: number): boolean =>
     cellFits(normalized, band, lon, lat, half);
 
+  const rows = sampleRowsFor(model);
+  if (!rows) return null;
+
   let numerator = 0;
   let denominator = 0;
 
-  for (const lat of areaDistortionSampleLatitudes(model)) {
-    const south = lat - SAMPLE_HALF_SIZE_DEG;
-    const north = lat + SAMPLE_HALF_SIZE_DEG;
+  for (const lat of rows.centres) {
+    const south = lat - rows.stripHeight / 2;
+    const north = lat + rows.stripHeight / 2;
     // A cell entirely inside the sphere is required for the exact spherical
     // area formula.
     if (south < -90 || north > 90) continue;
@@ -270,9 +300,9 @@ export function computeAreaDistortion(
       const ratio = scale / NOMINAL_AREA_SCALE;
       if (!Number.isFinite(ratio)) continue;
 
-      // Exact spherical area of the cell, up to the common Δλ factor:
-      // ∫ sin φ dφ = sin φ_north - sin φ_south. Using cos φ here would only be
-      // a first-order approximation of the same weight.
+      // Exact spherical area of the strip the sample stands for, up to the
+      // common Δλ factor: ∫ sin φ dφ = sin φ_north - sin φ_south. Using cos φ
+      // here would only be a first-order approximation of the same weight.
       const weight =
         Math.sin(degToRad(north)) - Math.sin(degToRad(south));
       if (!(weight > 0)) continue;

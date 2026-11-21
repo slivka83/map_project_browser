@@ -1,10 +1,12 @@
 import { describe, it, expect } from 'vitest';
 import {
+  areaDistortionSampleLatitudes,
   computeAreaDistortion,
   isCellInsideFitTarget,
   measureLocalAreaScale,
 } from './areaDistortion';
-import { getD3Projection } from './projection';
+import { createProjectionModel, getD3Projection } from './projection';
+import type { LatitudeBand } from './projection';
 import { MAP_SCALE } from '../constants/geometry';
 import type {
   DistortionModel,
@@ -307,5 +309,135 @@ describe('computeAreaDistortion', () => {
         }
       }
     }
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Accuracy against the exact area-weighted mean
+// ---------------------------------------------------------------------------
+//
+// Independent references: dense midpoint quadrature of the *closed-form*
+// area-scale ratio of the model, weighted by the exact spherical area element
+// (cos φ dφ for a band, sin θ dθ for a cap). These integrals know nothing
+// about the implementation, so they catch a biased sampler: the old 5° row
+// grid reported ≈270% for Mercator over ±85° where the exact mean is ≈214%.
+
+const RAD = Math.PI / 180;
+
+function referenceBand(
+  ratioAt: (latDeg: number) => number,
+  minLat = -85,
+  maxLat = 85,
+): number {
+  const steps = 200000;
+  let numerator = 0;
+  let denominator = 0;
+  for (let index = 0; index < steps; index++) {
+    const lat = minLat + ((maxLat - minLat) * (index + 0.5)) / steps;
+    const weight = Math.cos(lat * RAD);
+    numerator += weight * Math.abs(ratioAt(lat) - 1);
+    denominator += weight;
+  }
+  return (numerator / denominator) * 100;
+}
+
+function referenceCap(
+  ratioAt: (thetaDeg: number) => number,
+  capDeg = 100,
+): number {
+  const steps = 200000;
+  let numerator = 0;
+  let denominator = 0;
+  for (let index = 0; index < steps; index++) {
+    const theta = (capDeg * (index + 0.5)) / steps;
+    const weight = Math.sin(theta * RAD);
+    numerator += weight * Math.abs(ratioAt(theta) - 1);
+    denominator += weight;
+  }
+  return (numerator / denominator) * 100;
+}
+
+describe('computeAreaDistortion equals the exact area-weighted mean', () => {
+  it('Mercator over ±85°: the area ratio is sec²φ', () => {
+    const expected = referenceBand(
+      (lat) => 1 / Math.pow(Math.cos(lat * RAD), 2),
+    );
+    expect(expected).toBeCloseTo(214.33, 1);
+    expect(
+      metric(makeParams({ family: 'cylindrical', distortion: 'conformal' })),
+    ).toBeCloseTo(expected, 0);
+  });
+
+  it('plate carrée over ±85°: the area ratio is 1 / cos φ', () => {
+    const expected = referenceBand((lat) => 1 / Math.cos(lat * RAD));
+    expect(expected).toBeCloseTo(48.92, 1);
+    expect(
+      metric(
+        makeParams({ family: 'cylindrical', distortion: 'equidistant' }),
+      ),
+    ).toBeCloseTo(expected, 0);
+  });
+
+  it('secant Mercator at 60°: the area ratio is (cos 60° / cos φ)²', () => {
+    const expected = referenceBand((lat) =>
+      Math.pow(Math.cos(60 * RAD) / Math.cos(lat * RAD), 2),
+    );
+    expect(
+      metric(
+        makeParams({
+          family: 'cylindrical',
+          distortion: 'conformal',
+          phiOrigin: 60,
+        }),
+      ),
+    ).toBeCloseTo(expected, 0);
+  });
+
+  it('azimuthal equidistant over the 100° cap: the ratio is θ / sin θ', () => {
+    const expected = referenceCap((theta) =>
+      theta === 0 ? 1 : (theta * RAD) / Math.sin(theta * RAD),
+    );
+    const actual = metric(
+      makeParams({
+        family: 'azimuthal',
+        distortion: 'equidistant',
+        phiOrigin: 0,
+      }),
+    );
+    // The 5° longitude grid quantizes the circular cap edge by up to half a
+    // column, so the cap models are checked to one percentage point.
+    expect(Math.abs(actual - expected)).toBeLessThan(1);
+  });
+
+  it('stereographic over the 100° cap: the ratio is sec⁴(θ/2)', () => {
+    const expected = referenceCap((theta) =>
+      Math.pow(1 / Math.cos((theta / 2) * RAD), 4),
+    );
+    for (const phiOrigin of [0, 30]) {
+      const actual = metric(
+        makeParams({
+          family: 'azimuthal',
+          distortion: 'conformal',
+          phiOrigin,
+        }),
+      );
+      expect(
+        Math.abs(actual - expected),
+        `phiOrigin=${phiOrigin}`,
+      ).toBeLessThan(1);
+    }
+  });
+
+  it('sample rows tile the fitted band at half a degree', () => {
+    const model = createProjectionModel(makeParams());
+    const rows = areaDistortionSampleLatitudes(model);
+    const band = model.band as LatitudeBand;
+    expect(rows.length).toBeGreaterThan(300);
+    const step = rows[1] - rows[0];
+    expect(step).toBeLessThanOrEqual(0.5 + 1e-9);
+    // The tiling reaches both band edges: the outermost rows — where the
+    // distortion is largest — are only half a strip inside.
+    expect(rows[0]).toBeCloseTo(band.minLat + step / 2, 9);
+    expect(rows[rows.length - 1]).toBeCloseTo(band.maxLat - step / 2, 9);
   });
 });
