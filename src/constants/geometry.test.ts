@@ -1,11 +1,13 @@
 import { describe, it, expect } from 'vitest';
 import {
-  AUX_LENGTH,
+  AUX_SIZE_MARGIN,
   CLIP_LAT,
   CONE_MAX_PARALLEL,
+  CONE_MAX_RADIUS_FACTOR,
   CONE_MIN_PARALLEL,
   CONE_SHIFT_PER_SCALE,
   CYLINDER_MAX_PARALLEL,
+  CYLINDER_MIN_HEIGHT_FACTOR,
   MAP_SCALE,
   RADIUS,
   RAY_COUNT,
@@ -37,7 +39,11 @@ describe('geometry constants are self-consistent', () => {
     expect(RADIUS).toBeGreaterThan(0);
     expect(RAY_COUNT).toBeGreaterThan(1);
     expect(MAP_SCALE).toBeGreaterThan(0);
-    expect(AUX_LENGTH).toBeGreaterThan(2);
+    expect(CYLINDER_MIN_HEIGHT_FACTOR).toBeGreaterThan(2);
+    expect(CONE_MAX_RADIUS_FACTOR).toBeGreaterThan(0);
+    // The margin is the slack that keeps map points off the surface rim.
+    expect(AUX_SIZE_MARGIN).toBeGreaterThan(1);
+    expect(AUX_SIZE_MARGIN).toBeLessThan(1.1);
     expect(CLIP_LAT).toBeGreaterThan(0);
     expect(CLIP_LAT).toBeLessThan(90);
     expect(RAY_LAT_MAX).toBeGreaterThan(0);

@@ -38,9 +38,17 @@ export const RAY_COUNT = 20;
 export const RAY_LAT_MAX = 85;
 
 // Auxiliary-surface sizing, expressed relative to RADIUS.
-// Cylinder height (the tangent plane is sized from the azimuthal fit cap
-// instead, and the cone base is capped by CONE_MAX_RADIUS_FACTOR).
-export const AUX_LENGTH = 2.6;
+//
+// The auxiliary surface must always be large enough to hold exactly the region
+// the 2D map is fitted to: a map point that falls off the surface would be
+// pressed onto its rim, which falsifies the figure. Height/extent is therefore
+// measured from the projection (see utils/auxProjection.ts); the constants
+// below are only the *minimum* size and the hard safety cap.
+export const CYLINDER_MIN_HEIGHT_FACTOR = 2.6;
+
+// Slack kept between the fitted map and the auxiliary surface so that floating
+// point noise can never push a map point back onto the rim.
+export const AUX_SIZE_MARGIN = 1.02;
 
 // Globe render inflation: coastlines drawn slightly above the sphere surface.
 export const GLOBE_INFLATE = 1.002;
@@ -70,10 +78,13 @@ export const CONE_MAX_PARALLEL = 85;
 export const CONE_SHIFT_PER_SCALE = 2;
 
 // The cone is cut off at this radius (in sphere radii) so near-polar cones stay
-// a finite, visible cap instead of an enormous disk.
-export const CONE_MAX_RADIUS_FACTOR = AUX_LENGTH;
+// a finite, visible cap instead of an enormous disk. The map-derived extent
+// never reaches this cap for any standard parallel (covered by tests), so it
+// only guards against pathological input.
+export const CONE_MAX_RADIUS_FACTOR = 2.6;
 
-// Base offset of the cone from the sphere centre (in sphere radii).
+// Base offset of the cone from the sphere centre (in sphere radii): how far the
+// cone reaches past the fitted map when the map itself needs less.
 export const CONE_Y_BASE = 0.35;
 
 // Angular radius (deg) of the small marker drawn at an azimuthal tangency point.

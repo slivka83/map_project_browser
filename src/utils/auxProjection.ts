@@ -8,10 +8,16 @@
 // (`azimuth = lon`), not the flat sector angle `n·Δλ`. Meridians, parallels and
 // intersection rings are full circles on the cone. This is the key geometric
 // convention of the whole 3D scene.
+//
+// The second invariant: the auxiliary surface always *contains* the region the
+// 2D map is fitted to. Its height (cylinder), axial extent (cone) and the
+// plane's offset are derived from the same projection and the same fitted band
+// the 2D map uses, so no map point ever has to be pressed onto a rim.
 
 import type { GeoProjection } from 'd3-geo';
 import {
   AZIMUTHAL_FIT_CAP_DEG,
+  AUX_SIZE_MARGIN,
   MAP_SCALE,
   RADIUS,
   VIEW_CENTER_X,
@@ -20,18 +26,9 @@ import {
   degToRad,
   radToDeg,
 } from '../constants/geometry';
-import {
-  DEFAULT_DISTORTION,
-  DEFAULT_PHI_ORIGIN,
-  isProjectionFamily,
-  normalizeNumericParam,
-  normalizeProjectionParams,
-} from '../domain/projection';
-import type {
-  DistortionModel,
-  ProjectionFamily,
-  ProjectionParams,
-} from '../domain/projection';
+import { normalizeProjectionParams } from '../domain/projection';
+import type { ProjectionParams } from '../domain/projection';
+import { conicStandardParallel, isConicCylinderLimit } from '../domain/parallels';
 import {
   angularDistanceDeg,
   fitLatitudeBand,
@@ -67,14 +64,26 @@ export type AuxSurfaceParams =
     }
   | {
       kind: 'plane';
+      /** Tangency point of the plane with the sphere (world units). */
       center: Vec3;
       normal: Vec3;
       east: Vec3;
       north: Vec3;
       size: number;
+      /**
+       * Signed displacement of the plane along -normal, in world units:
+       * positive when scaleFactor < 1 the plane is pushed into the globe
+       * (and really cuts it), negative when it is pulled away from it.
+       * The plane itself is `center - normal·offset`.
+       */
+      offset: number;
     };
 
 type Point = [number, number];
+
+/** Latitude step used to measure how far the fitted map reaches. */
+const EXTENT_SAMPLE_STEP_DEG = 1;
+const EXTENT_EPSILON = 1e-9;
 
 /**
  * Radius of the azimuthal map at the edge of its fitted spherical cap, in
@@ -85,10 +94,11 @@ type Point = [number, number];
  * - equidistant: θ.
  * The tangent plane must contain that radius, otherwise its graticule and rays
  * would be clipped before the edge of the map that is actually fitted on
- * screen.
+ * screen. `scaleFactor` never enters this: immersion moves the plane, it must
+ * not shrink the map it carries.
  */
 export function azimuthalPlaneRadiusFactor(
-  distortion: DistortionModel,
+  distortion: ProjectionParams['distortion'],
 ): number {
   const cap = degToRad(AZIMUTHAL_FIT_CAP_DEG);
   if (distortion === 'conformal') return 2 * Math.tan(cap / 2);
@@ -96,29 +106,84 @@ export function azimuthalPlaneRadiusFactor(
   return cap;
 }
 
-export function computeAuxSurfaceParams(
-  family: ProjectionFamily,
-  lambda0: number,
-  phiOrigin: number,
-  scaleFactor: number,
-  radius = RADIUS,
-  distortion?: DistortionModel,
-): AuxSurfaceParams {
-  const safeFamily = isProjectionFamily(family) ? family : 'cylindrical';
-  const safeDistortion = distortion ?? DEFAULT_DISTORTION[safeFamily];
-  const safeLambda0 = normalizeNumericParam('lambda0', lambda0);
-  const safePhiOrigin = Number.isFinite(phiOrigin)
-    ? normalizeNumericParam('phiOrigin', phiOrigin)
-    : DEFAULT_PHI_ORIGIN[safeFamily];
-  const safeScaleFactor = normalizeNumericParam('scaleFactor', scaleFactor);
-  const sphereRadius =
-    Number.isFinite(radius) && radius > 0 ? radius : RADIUS;
-  const meridianOffset = degToRad(safeLambda0);
+function safeRadius(radius: number): number {
+  return Number.isFinite(radius) && radius > 0 ? radius : RADIUS;
+}
 
-  if (safeFamily === 'azimuthal') {
+/**
+ * Vertical reach of the fitted map along the central meridian, measured in
+ * world units relative to the surface's anchor (the equator for a cylinder,
+ * the signed standard parallel for a cone).
+ *
+ * Only the central meridian matters: a cylinder's axial coordinate and a
+ * cone's axial coordinate both depend on latitude alone — the longitude only
+ * selects the azimuth around the surface of revolution.
+ */
+function measureMapExtent(
+  projection: GeoProjection,
+  params: ProjectionParams,
+  anchorLat: number,
+  sphereRadius: number,
+): { min: number; max: number } {
+  const band = fitLatitudeBand(params);
+  const anchor = projection([params.lambda0, anchorLat]);
+  if (
+    !anchor ||
+    !Number.isFinite(anchor[0]) ||
+    !Number.isFinite(anchor[1])
+  ) {
+    return { min: 0, max: 0 };
+  }
+
+  const worldPerPixel = sphereRadius / MAP_SCALE;
+  let min = 0;
+  let max = 0;
+
+  const sample = (lat: number): void => {
+    const point = projection([params.lambda0, lat]);
+    if (!point || !Number.isFinite(point[0]) || !Number.isFinite(point[1])) {
+      return;
+    }
+    // Screen y grows downwards, so a point north of the anchor maps to a
+    // positive (upwards) offset on the surface.
+    const offset = -((point[1] - anchor[1]) * worldPerPixel);
+    min = Math.min(min, offset);
+    max = Math.max(max, offset);
+  };
+
+  // The band edges carry the extremes (the projections are monotonic in
+  // latitude); the interior grid guards against a future non-monotonic model.
+  sample(band.minLat);
+  sample(band.maxLat);
+  const first = Math.ceil(band.minLat / EXTENT_SAMPLE_STEP_DEG) *
+    EXTENT_SAMPLE_STEP_DEG;
+  for (
+    let lat = first;
+    lat <= band.maxLat + EXTENT_EPSILON;
+    lat += EXTENT_SAMPLE_STEP_DEG
+  ) {
+    sample(lat);
+  }
+
+  return { min, max };
+}
+
+/**
+ * Build the auxiliary surface for normalized parameters. The projection is
+ * passed in so the surface and the map are derived from exactly the same
+ * object (and built only once per parameter change).
+ */
+function buildSurface(
+  params: ProjectionParams,
+  sphereRadius: number,
+  projection: GeoProjection,
+): AuxSurfaceParams {
+  const meridianOffset = degToRad(params.lambda0);
+
+  if (params.family === 'azimuthal') {
     const { center, normal, east, north } = computeTangentBasis(
-      safeLambda0,
-      safePhiOrigin,
+      params.lambda0,
+      params.phiOrigin,
       sphereRadius,
     );
     return {
@@ -132,14 +197,37 @@ export function computeAuxSurfaceParams(
       size:
         2 *
         sphereRadius *
-        azimuthalPlaneRadiusFactor(safeDistortion) *
-        safeScaleFactor *
-        1.02,
+        azimuthalPlaneRadiusFactor(params.distortion) *
+        AUX_SIZE_MARGIN,
+      offset: (1 - params.scaleFactor) * sphereRadius,
     };
   }
 
-  if (safeFamily === 'conic') {
-    const cone = computeCone(safePhiOrigin, safeScaleFactor, sphereRadius);
+  // Signed standard parallel of a real cone; null in the cylinder limit, where
+  // the surface (and its anchor) is a cylinder around the equator.
+  const coneParallel =
+    params.family === 'conic' && !isConicCylinderLimit(params.phiOrigin)
+      ? conicStandardParallel(params.phiOrigin)
+      : null;
+  const extent = measureMapExtent(
+    projection,
+    params,
+    coneParallel ?? 0,
+    sphereRadius,
+  );
+
+  if (coneParallel !== null) {
+    const sign: 1 | -1 = coneParallel < 0 ? -1 : 1;
+    // Axial distance from the tangent circle to the far edge of the map:
+    // south of the tangent circle for a northern cone, north of it for a
+    // southern one.
+    const drop = Math.max(0, sign === 1 ? -extent.min : extent.max);
+    const cone = computeCone(
+      params.phiOrigin,
+      params.scaleFactor,
+      sphereRadius,
+      drop,
+    );
     if (cone) {
       return {
         kind: 'cone',
@@ -156,9 +244,10 @@ export function computeAuxSurfaceParams(
   }
 
   const cylinder = computeCylinder(
-    safePhiOrigin,
-    safeScaleFactor,
+    params.phiOrigin,
+    params.scaleFactor,
     sphereRadius,
+    2 * Math.max(Math.abs(extent.min), Math.abs(extent.max)),
   );
   return {
     kind: 'cylinder',
@@ -166,6 +255,21 @@ export function computeAuxSurfaceParams(
     height: cylinder.height,
     meridianOffset,
   };
+}
+
+/**
+ * Auxiliary surface for projection parameters. Takes the whole parameter
+ * object (not a bag of positional numbers) so the surface can never be built
+ * from a half-forgotten set of arguments — every field, `distortion` included,
+ * participates in the geometry.
+ */
+export function computeAuxSurfaceParams(
+  params: ProjectionParams,
+  radius = RADIUS,
+): AuxSurfaceParams {
+  const normalized = normalizeProjectionParams(params);
+  const sphereRadius = safeRadius(radius);
+  return buildSurface(normalized, sphereRadius, getD3Projection(normalized));
 }
 
 export interface SurfaceMapping {
@@ -195,17 +299,9 @@ export function createSurfaceMapping(
   radius = RADIUS,
 ): SurfaceMapping {
   const normalized = normalizeProjectionParams(params);
-  const sphereRadius =
-    Number.isFinite(radius) && radius > 0 ? radius : RADIUS;
+  const sphereRadius = safeRadius(radius);
   const projection = getD3Projection(normalized);
-  const surface = computeAuxSurfaceParams(
-    normalized.family,
-    normalized.lambda0,
-    normalized.phiOrigin,
-    normalized.scaleFactor,
-    sphereRadius,
-    normalized.distortion,
-  );
+  const surface = buildSurface(normalized, sphereRadius, projection);
   const worldPerPixel = sphereRadius / MAP_SCALE;
 
   const project = (lon: number, lat: number): Point | null => {
@@ -250,6 +346,8 @@ export function createSurfaceMapping(
       if (!inside(lon, lat)) return null;
       const projected = project(normalized.lambda0, lat);
       if (!projected) return null;
+      // The clamp is a safety net only: the cylinder is measured to hold the
+      // whole fitted band, so no map point can reach the rim.
       const y = clamp(
         -(projected[1] - anchorY) * worldPerPixel,
         -halfHeight,
@@ -279,6 +377,9 @@ export function createSurfaceMapping(
       // slant distance along the cone's generator.
       const projected = project(normalized.lambda0, lat);
       if (!projected) return null;
+      // Clamp only at the apex: the map never reaches the base rim (the cone
+      // is measured to hold the whole fitted band), but it can never run past
+      // the apex either — that would fold the cone onto itself.
       const y = clamp(
         surface.tangentY -
           (projected[1] - anchorY) * worldPerPixel * cosParallel,
@@ -300,6 +401,12 @@ export function createSurfaceMapping(
     const centerX = center?.[0] ?? VIEW_CENTER_X;
     const centerY = center?.[1] ?? VIEW_CENTER_Y;
     const halfSize = surface.size / 2;
+    // The plane's centre: where the map's tangent point lands on the plane.
+    const origin: Vec3 = [
+      surface.center[0] - surface.normal[0] * surface.offset,
+      surface.center[1] - surface.normal[1] * surface.offset,
+      surface.center[2] - surface.normal[2] * surface.offset,
+    ];
 
     toWorld = (lon, lat) => {
       if (!inside(lon, lat)) return null;
@@ -316,15 +423,9 @@ export function createSurfaceMapping(
         halfSize,
       );
       return [
-        surface.center[0] +
-          surface.east[0] * x +
-          surface.north[0] * y,
-        surface.center[1] +
-          surface.east[1] * x +
-          surface.north[1] * y,
-        surface.center[2] +
-          surface.east[2] * x +
-          surface.north[2] * y,
+        origin[0] + surface.east[0] * x + surface.north[0] * y,
+        origin[1] + surface.east[1] * x + surface.north[1] * y,
+        origin[2] + surface.east[2] * x + surface.north[2] * y,
       ];
     };
   }

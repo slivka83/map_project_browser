@@ -3,10 +3,11 @@
 // unit-testable in jsdom.
 
 import {
-  AUX_LENGTH,
+  AUX_SIZE_MARGIN,
   CONE_MAX_RADIUS_FACTOR,
   CONE_SHIFT_PER_SCALE,
   CONE_Y_BASE,
+  CYLINDER_MIN_HEIGHT_FACTOR,
   GLOBE_ARC_STEP_DEG,
   RADIUS,
   RING_SEGMENTS,
@@ -72,7 +73,14 @@ export function greatCircleArc(
   ];
   const b: Vec3 = [end[0] / lengthB, end[1] / lengthB, end[2] / lengthB];
   const angle = Math.acos(clamp(dotVec3(a, b), -1, 1));
-  if (!Number.isFinite(angle) || angle <= step || angle >= Math.PI - 1e-9) {
+  if (!Number.isFinite(angle) || angle <= step) {
+    return [start, end];
+  }
+  // Exactly antipodal endpoints (within 1e-9 rad) have no unique plane, and
+  // the slerp weights would divide by sin(angle) ≈ 0. A straight chord is
+  // wrong but finite; real GeoJSON edges never reach that precision (a
+  // near-antipodal edge still takes the general path above).
+  if (angle >= Math.PI - 1e-9) {
     return [start, end];
   }
 
@@ -169,12 +177,22 @@ export interface CylinderParams {
   height: number;
 }
 
+function nonNegative(value: number): number {
+  return Number.isFinite(value) ? Math.max(0, value) : 0;
+}
+
 // A normal cylinder of radius R·cos(φ₀)·s is tangent to the sphere at the
 // equator when φ₀ = 0 and secant at ±φ₀ when φ₀ > 0 and s = 1.
+//
+// `mapHeight` is the world height of the region the 2D map occupies on the
+// cylinder (measured by auxProjection from the fitted latitude band). The
+// cylinder is at least that tall, otherwise the map's high latitudes would be
+// pressed onto the rim instead of sitting at their own y.
 export function computeCylinder(
   phiOrigin: number,
   scaleFactor: number,
   radius = RADIUS,
+  mapHeight = 0,
 ): CylinderParams {
   const standardParallelDeg = cylindricalStandardParallel(phiOrigin);
   const immersion = normalizeNumericParam('scaleFactor', scaleFactor);
@@ -185,7 +203,10 @@ export function computeCylinder(
     standardParallelDeg,
     radius:
       sphereRadius * Math.cos(degToRad(standardParallelDeg)) * immersion,
-    height: AUX_LENGTH * sphereRadius,
+    height: Math.max(
+      CYLINDER_MIN_HEIGHT_FACTOR * sphereRadius,
+      nonNegative(mapHeight) * AUX_SIZE_MARGIN,
+    ),
   };
 }
 
@@ -214,10 +235,21 @@ export interface ConeParams {
 // Tangent (and, for scaleFactor ≠ 1, axially shifted) cone through the
 // standard parallel φ₀. Returns null in the cylinder limit |φ₀| < 10°, where
 // the apex is at infinity and the cone would be useless as a 3D object.
+//
+// Geometry: the apex sits at sign·R/sin φ₀, the tangent circle at
+// sign·R·sin φ₀ with radius R·cos φ₀, so the generator makes the angle φ₀ with
+// the axis and the apex→tangent axial distance is R·cos²φ₀/sin φ₀.
+//
+// `mapDrop` is how far (in axial world units, away from the apex past the
+// tangent circle) the fitted map region reaches. The cone is always at least
+// that long, otherwise the map's outer latitudes would be pressed onto the base
+// rim. It is measured on the tangent circle, so it does not depend on the
+// immersion shift.
 export function computeCone(
   phiOrigin: number,
   scaleFactor: number,
   radius = RADIUS,
+  mapDrop = 0,
 ): ConeParams | null {
   if (isConicCylinderLimit(phiOrigin)) return null;
 
@@ -232,11 +264,19 @@ export function computeCone(
   const shift =
     (immersion - 1) * CONE_SHIFT_PER_SCALE * sphereRadius * sign;
   const apexY = (sign * sphereRadius) / Math.sin(standardParallelRad) + shift;
+  const tangentY =
+    sign * sphereRadius * Math.sin(standardParallelRad) + shift;
+  // The shift moves apex and tangent circle together, so this distance is the
+  // shift-free axial reach of the tangent geometry itself.
+  const apexToTangent = Math.abs(apexY - tangentY);
+
   const baseYBeforeTruncation =
     -sign * CONE_Y_BASE * sphereRadius + shift;
+  const heightFromBase = Math.abs(apexY - baseYBeforeTruncation);
+  const heightFromMap = apexToTangent + nonNegative(mapDrop) * AUX_SIZE_MARGIN;
   const maxHeight = (CONE_MAX_RADIUS_FACTOR * sphereRadius) / tan;
   const height = Math.min(
-    Math.abs(apexY - baseYBeforeTruncation),
+    Math.max(heightFromBase, heightFromMap),
     maxHeight,
   );
   const baseY = apexY - sign * height;
@@ -249,7 +289,7 @@ export function computeCone(
     baseY,
     height,
     baseRadius: height * tan,
-    tangentY: sign * sphereRadius * Math.sin(standardParallelRad) + shift,
+    tangentY,
   };
 }
 

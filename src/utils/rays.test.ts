@@ -1,9 +1,11 @@
 import { describe, it, expect } from 'vitest';
 import {
+  CYLINDER_MIN_HEIGHT_FACTOR,
   MAP_SCALE,
   RADIUS,
   RAY_COUNT,
   RAY_LAT_MAX,
+  clamp,
   degToRad,
   radToDeg,
 } from '../constants/geometry';
@@ -80,7 +82,7 @@ describe('computeCentralMeridianRays', () => {
 
   it('keeps cylindrical ray endpoints on the cylinder', () => {
     const scaleFactor = 0.9;
-    const surface = computeAuxSurfaceParams('cylindrical', 0, 0, scaleFactor);
+    const surface = computeAuxSurfaceParams({ ...base, scaleFactor });
     if (surface.kind !== 'cylinder') throw new Error('expected cylinder');
     const rays = computeCentralMeridianRays({ ...base, scaleFactor });
     for (const [, end] of rays) {
@@ -94,12 +96,12 @@ describe('computeCentralMeridianRays', () => {
   it('keeps azimuthal ray endpoints in the tangent plane and inside its size', () => {
     const lambda0 = 15;
     const phiOrigin = 25;
-    const surface = computeAuxSurfaceParams(
-      'azimuthal',
+    const surface = computeAuxSurfaceParams({
+      ...base,
+      family: 'azimuthal',
       lambda0,
       phiOrigin,
-      1,
-    );
+    });
     if (surface.kind !== 'plane') throw new Error('expected plane');
     const rays = computeCentralMeridianRays({
       ...base,
@@ -127,14 +129,10 @@ describe('computeCentralMeridianRays', () => {
       distortion: 'conformal',
       phiOrigin: 30,
     };
-    const surface = computeAuxSurfaceParams(
-      'azimuthal',
-      0,
-      30,
-      1,
-      RADIUS,
-      'conformal',
-    );
+    const surface = computeAuxSurfaceParams({
+      ...params,
+      scaleFactor: 1,
+    });
     if (surface.kind !== 'plane') throw new Error('expected plane');
     const rays = computeCentralMeridianRays(params);
     const projection = getD3Projection(params);
@@ -159,7 +157,11 @@ describe('computeCentralMeridianRays', () => {
 
   it('keeps conic ray endpoints on the cone', () => {
     const phiOrigin = 40;
-    const surface = computeAuxSurfaceParams('conic', 0, phiOrigin, 1);
+    const surface = computeAuxSurfaceParams({
+      ...base,
+      family: 'conic',
+      phiOrigin,
+    });
     if (surface.kind !== 'cone') throw new Error('expected cone');
     const rays = computeCentralMeridianRays({
       ...base,
@@ -187,7 +189,7 @@ describe('computeCentralMeridianRays', () => {
       distortion: 'equidistant',
       phiOrigin,
     };
-    const surface = computeAuxSurfaceParams('conic', 0, phiOrigin, 1);
+    const surface = computeAuxSurfaceParams(params);
     if (surface.kind !== 'cone') throw new Error('expected cone');
 
     const projection = getD3Projection(params);
@@ -217,7 +219,11 @@ describe('computeCentralMeridianRays', () => {
 
   it('keeps southern conic ray endpoints on the southern cone', () => {
     const phiOrigin = -40;
-    const surface = computeAuxSurfaceParams('conic', 0, phiOrigin, 1);
+    const surface = computeAuxSurfaceParams({
+      ...base,
+      family: 'conic',
+      phiOrigin,
+    });
     if (surface.kind !== 'cone') throw new Error('expected cone');
     expect(surface.sign).toBe(-1);
     const rays = computeCentralMeridianRays({
@@ -249,18 +255,57 @@ describe('computeCentralMeridianRays', () => {
     expect(fallback).toHaveLength(RAY_COUNT);
   });
 
-  it('clamps Mercator ray heights to the finite cylinder', () => {
-    const surface = computeAuxSurfaceParams('cylindrical', 0, 0, 1);
+  it('holds the whole fitted Mercator band without clamping', () => {
+    const params: ProjectionParams = { ...base, distortion: 'conformal' };
+    const surface = computeAuxSurfaceParams(params);
     if (surface.kind !== 'cylinder') throw new Error('expected cylinder');
-    const rays = computeCentralMeridianRays({
-      ...base,
-      distortion: 'conformal',
-      phiOrigin: 0,
-    });
-    for (const [, end] of rays) {
-      expect(Math.abs(end[1])).toBeLessThanOrEqual(
-        surface.height / 2 + 1e-9,
-      );
+    const rays = computeCentralMeridianRays(params);
+    const projection = getD3Projection(params);
+    const equator = projection([0, 0]) as [number, number];
+
+    // The ±85° Mercator band is far taller than the minimum cylinder: its
+    // extremes used to be pressed onto the rim. Every endpoint must now be the
+    // projection's own y, exactly.
+    expect(Math.abs(surface.height)).toBeGreaterThan(
+      CYLINDER_MIN_HEIGHT_FACTOR * RADIUS,
+    );
+    let widest = 0;
+    for (const [start, end] of rays) {
+      const lat = radToDeg(Math.asin(clamp(start[1] / RADIUS, -1, 1)));
+      const projected = projection([0, lat]) as [number, number];
+      const expected = -((projected[1] - equator[1]) * RADIUS) / MAP_SCALE;
+      closeTo(end[1], expected, 1e-6);
+      widest = Math.max(widest, Math.abs(end[1]));
+    }
+    expect(widest).toBeGreaterThan(
+      (CYLINDER_MIN_HEIGHT_FACTOR * RADIUS) / 2,
+    );
+    expect(widest).toBeLessThan(surface.height / 2);
+  });
+
+  it('never clamps a conic ray onto the base rim', () => {
+    for (const phiOrigin of [10, 15, 45, 85, -15, -45]) {
+      for (const distortion of ['conformal', 'equalArea', 'equidistant'] as const) {
+        const label = `${phiOrigin}/${distortion}`;
+        const params: ProjectionParams = {
+          ...base,
+          family: 'conic',
+          distortion,
+          phiOrigin,
+        };
+        const surface = computeAuxSurfaceParams(params);
+        if (surface.kind !== 'cone') throw new Error(`expected cone ${label}`);
+        const low = Math.min(surface.baseY, surface.apexY);
+        const high = Math.max(surface.baseY, surface.apexY);
+
+        const rays = computeCentralMeridianRays(params);
+        expect(rays.length).toBeGreaterThan(1);
+        for (const [, end] of rays) {
+          // A clamped endpoint would sit exactly on one of the bounds.
+          expect(end[1], label).toBeGreaterThan(low);
+          expect(end[1], label).toBeLessThan(high);
+        }
+      }
     }
   });
 

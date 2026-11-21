@@ -12,10 +12,11 @@ export default function IntersectionRings({
 }: {
   params: ProjectionParams;
 }) {
-  const { family, lambda0, phiOrigin, scaleFactor } = params;
+  // The whole parameter object: the rings depend on every field (the cone's
+  // extent follows the distortion model, the plane's cut follows scaleFactor).
   const rings = useMemo(
-    () => computeAuxSphereIntersections(family, lambda0, phiOrigin, scaleFactor),
-    [family, lambda0, phiOrigin, scaleFactor],
+    () => computeAuxSphereIntersections(params),
+    [params],
   );
 
   if (rings.length === 0) return null;

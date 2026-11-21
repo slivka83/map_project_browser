@@ -81,6 +81,65 @@ describe('EPSG_PRESETS', () => {
     }
   });
 
+  it('keeps the published central meridian of every CRS', () => {
+    // Longitude of natural origin / longitude of origin as published by EPSG.
+    const centralMeridians: Record<string, number> = {
+      'EPSG:3857': 0,
+      'EPSG:3395': 0,
+      'EPSG:32662': 0,
+      'EPSG:4087': 0,
+      'EPSG:3031': 0,
+      'EPSG:3995': 0,
+      'EPSG:3413': -45,
+      'EPSG:3035': 10,
+      'EPSG:3574': -40,
+      'EPSG:3034': 10,
+      'EPSG:2154': 3,
+      'EPSG:5070': -96,
+      'EPSG:3577': 132,
+      'EPSG:3338': -154,
+    };
+    // Every preset must be covered: an entry cannot appear without pinned
+    // authority data.
+    expect(Object.keys(centralMeridians).sort()).toEqual(
+      EPSG_PRESETS.map((entry) => entry.code).sort(),
+    );
+    for (const [code, longitude] of Object.entries(centralMeridians)) {
+      const entry = EPSG_PRESETS.find((item) => item.code === code);
+      expect(entry, code).toBeTruthy();
+      expect(entry?.params.lambda0, code).toBeCloseTo(longitude, 9);
+    }
+  });
+
+  it('keeps the natural origin latitude of the non-conic CRS', () => {
+    // Latitude of natural origin (for the polar stereographic CRS the method
+    // pins the pole itself; their standard parallel is the `approx` detail).
+    // Conic entries are excluded on purpose: their `phiOrigin` is the derived
+    // equivalent tangent parallel, checked by the test above.
+    const origins: Record<string, number> = {
+      'EPSG:3857': 0,
+      'EPSG:3395': 0,
+      'EPSG:32662': 0,
+      'EPSG:4087': 0,
+      'EPSG:3031': -90,
+      'EPSG:3995': 90,
+      'EPSG:3413': 90,
+      'EPSG:3035': 52,
+      'EPSG:3574': 90,
+    };
+    const conic = EPSG_PRESETS.filter(
+      (entry) => entry.params.family === 'conic',
+    );
+    expect(Object.keys(origins).length).toBe(
+      EPSG_PRESETS.length - conic.length,
+    );
+    for (const [code, latitude] of Object.entries(origins)) {
+      const entry = EPSG_PRESETS.find((item) => item.code === code);
+      expect(entry, code).toBeTruthy();
+      expect(entry?.params.phiOrigin, code).toBeCloseTo(latitude, 9);
+    }
+  });
+
   it('flags two-parallel and polar-standard-parallel approximations', () => {
     const approximate = EPSG_PRESETS.filter((entry) => entry.approx);
     expect(approximate.length).toBeGreaterThan(0);

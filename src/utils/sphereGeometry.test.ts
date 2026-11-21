@@ -1,5 +1,12 @@
 import { describe, it, expect } from 'vitest';
-import { RADIUS, degToRad, radToDeg } from '../constants/geometry';
+import {
+  AUX_SIZE_MARGIN,
+  CONE_MAX_RADIUS_FACTOR,
+  CYLINDER_MIN_HEIGHT_FACTOR,
+  RADIUS,
+  degToRad,
+  radToDeg,
+} from '../constants/geometry';
 import {
   circlePoints,
   computeCone,
@@ -200,6 +207,25 @@ describe('computeCylinder', () => {
     expect(cylinder.standardParallelDeg).toBe(85);
     expect(cylinder.radius).toBeGreaterThan(0);
   });
+
+  it('grows with the map it has to hold and keeps its minimum size', () => {
+    const minimum = CYLINDER_MIN_HEIGHT_FACTOR * RADIUS;
+    expect(computeCylinder(0, 1).height).toBeCloseTo(minimum, 9);
+    // A 60-world-unit tall map needs 60·margin, not the fixed minimum.
+    expect(computeCylinder(0, 1, RADIUS, 60).height).toBeCloseTo(
+      60 * AUX_SIZE_MARGIN,
+      9,
+    );
+    // A map shorter than the minimum (or an invalid request) keeps it.
+    expect(computeCylinder(0, 1, RADIUS, 4).height).toBeCloseTo(minimum, 9);
+    expect(
+      computeCylinder(0, 1, RADIUS, Number.NaN).height,
+    ).toBeCloseTo(minimum, 9);
+    expect(computeCylinder(0, 1, RADIUS, -20).height).toBeCloseTo(
+      minimum,
+      9,
+    );
+  });
 });
 
 describe('computeCone', () => {
@@ -264,6 +290,42 @@ describe('computeCone', () => {
   it('normalizes out-of-range direct inputs', () => {
     expect(computeCone(120, 5)).toEqual(computeCone(90, 1.1));
     expect(computeCylinder(-120, 5)).toEqual(computeCylinder(85, 1.1));
+  });
+
+  it('grows with the map reach but never past the radius cap', () => {
+    const base = computeCone(45, 1);
+    const long = computeCone(45, 1, RADIUS, 50);
+    expect(base && long).toBeTruthy();
+    if (!base || !long) return;
+
+    expect(long.height).toBeGreaterThan(base.height);
+    expect(long.baseRadius).toBeGreaterThan(base.baseRadius);
+    // The reach is measured on the tangent circle, so it is shift-invariant:
+    // immersion moves apex and tangent circle together.
+    const shifted = computeCone(45, 0.9, RADIUS, 50);
+    expect(shifted).not.toBeNull();
+    if (shifted) {
+      expect(shifted.height).toBeCloseTo(long.height, 9);
+      expect(shifted.baseRadius).toBeCloseTo(long.baseRadius, 9);
+    }
+
+    // The hard cap still wins over an absurd request.
+    const capped = computeCone(85, 1, RADIUS, 1e6);
+    expect(capped).not.toBeNull();
+    if (capped) {
+      expect(capped.baseRadius).toBeLessThanOrEqual(
+        CONE_MAX_RADIUS_FACTOR * RADIUS + 1e-9,
+      );
+      expect(capped.height).toBeLessThanOrEqual(
+        (CONE_MAX_RADIUS_FACTOR * RADIUS) /
+          Math.tan(degToRad(85)) +
+          1e-9,
+      );
+    }
+
+    // Invalid requests never change the geometry.
+    expect(computeCone(45, 1, RADIUS, Number.NaN)).toEqual(base);
+    expect(computeCone(45, 1, RADIUS, -10)).toEqual(base);
   });
 });
 

@@ -211,53 +211,43 @@ function coneParamsFromSurface(
 
 /**
  * White lines drawn where the auxiliary figure actually meets the sphere:
- * 0, 1 or 2 full circles for a cylinder or a cone. An azimuthal plane is always
- * tangent, so its single tangency point is marked with a small spherical cap
- * ring. Uses the same normalized surface description as the rendered
- * wireframe, so rings and surface cannot disagree.
+ * 0, 1 or 2 full circles for a cylinder or a cone. An azimuthal plane shows the
+ * real cut circle when `scaleFactor` pushed it into the globe, and the small
+ * tangency marker at `scaleFactor = 1`, where the contact is a single point.
+ * Uses the same normalized surface description as the rendered wireframe, so
+ * rings and surface cannot disagree.
  */
 export function computeAuxSphereIntersections(
-  family: ProjectionParams['family'],
-  lambda0: number,
-  phiOrigin: number,
-  scaleFactor: number,
+  params: ProjectionParams,
   radius = RADIUS,
 ): Vec3[][] {
-  const surface = computeAuxSurfaceParams(
-    family,
-    lambda0,
-    phiOrigin,
-    scaleFactor,
-    radius,
-  );
-  const sphereRadius =
-    Number.isFinite(radius) && radius > 0 ? radius : RADIUS;
+  const surface = computeAuxSurfaceParams(params, radius);
+  const sphereRadius = safeRadius(radius);
 
   if (surface.kind === 'plane') {
-    const alpha = degToRad(AZIMUTHAL_POINT_DEG);
-    const cosA = Math.cos(alpha);
-    const sinA = Math.sin(alpha);
-    const points: Vec3[] = [];
-    for (let i = 0; i <= RING_SEGMENTS; i++) {
-      const angle = (i / RING_SEGMENTS) * Math.PI * 2;
-      const c = Math.cos(angle) * sinA;
-      const s = Math.sin(angle) * sinA;
-      points.push([
-        sphereRadius *
-          (surface.normal[0] * cosA +
-            surface.east[0] * c +
-            surface.north[0] * s),
-        sphereRadius *
-          (surface.normal[1] * cosA +
-            surface.east[1] * c +
-            surface.north[1] * s),
-        sphereRadius *
-          (surface.normal[2] * cosA +
-            surface.east[2] * c +
-            surface.north[2] * s),
-      ]);
+    // The plane passes through `center - normal·offset` and `center` lies at
+    // distance R along the normal, so the plane's distance from the sphere
+    // centre is exactly R - offset.
+    const distance = sphereRadius - surface.offset;
+    const tolerance = 1e-9 * sphereRadius;
+
+    if (distance > sphereRadius - tolerance) {
+      // Exactly tangent → a single contact point, marked by a small ring on the
+      // sphere; further away the plane misses the globe entirely.
+      return distance <= sphereRadius + tolerance
+        ? [tangencyMarker(surface, sphereRadius)]
+        : [];
     }
-    return [points];
+
+    const ringRadius = Math.sqrt(
+      Math.max(0, sphereRadius * sphereRadius - distance * distance),
+    );
+    const center: Vec3 = [
+      surface.normal[0] * distance,
+      surface.normal[1] * distance,
+      surface.normal[2] * distance,
+    ];
+    return [planeCircle(center, surface.east, surface.north, ringRadius)];
   }
 
   if (surface.kind === 'cone') {
@@ -291,4 +281,60 @@ export function computeAuxSphereIntersections(
     circlePoints(r, y, RING_SEGMENTS),
     circlePoints(r, -y, RING_SEGMENTS),
   ];
+}
+
+function safeRadius(radius: number): number {
+  return Number.isFinite(radius) && radius > 0 ? radius : RADIUS;
+}
+
+/** Closed circle of the given radius around `center` inside its own plane. */
+function planeCircle(
+  center: Vec3,
+  east: Vec3,
+  north: Vec3,
+  radius: number,
+): Vec3[] {
+  const points: Vec3[] = [];
+  for (let i = 0; i <= RING_SEGMENTS; i++) {
+    const angle = (i / RING_SEGMENTS) * Math.PI * 2;
+    const c = Math.cos(angle) * radius;
+    const n = Math.sin(angle) * radius;
+    points.push([
+      center[0] + east[0] * c + north[0] * n,
+      center[1] + east[1] * c + north[1] * n,
+      center[2] + east[2] * c + north[2] * n,
+    ]);
+  }
+  return points;
+}
+
+/** Small ring on the sphere around the point where a tangent plane touches it. */
+function tangencyMarker(
+  surface: Extract<AuxSurfaceParams, { kind: 'plane' }>,
+  sphereRadius: number,
+): Vec3[] {
+  const alpha = degToRad(AZIMUTHAL_POINT_DEG);
+  const cosA = Math.cos(alpha);
+  const sinA = Math.sin(alpha);
+  const points: Vec3[] = [];
+  for (let i = 0; i <= RING_SEGMENTS; i++) {
+    const angle = (i / RING_SEGMENTS) * Math.PI * 2;
+    const c = Math.cos(angle) * sinA;
+    const s = Math.sin(angle) * sinA;
+    points.push([
+      sphereRadius *
+        (surface.normal[0] * cosA +
+          surface.east[0] * c +
+          surface.north[0] * s),
+      sphereRadius *
+        (surface.normal[1] * cosA +
+          surface.east[1] * c +
+          surface.north[1] * s),
+      sphereRadius *
+        (surface.normal[2] * cosA +
+          surface.east[2] * c +
+          surface.north[2] * s),
+    ]);
+  }
+  return points;
 }

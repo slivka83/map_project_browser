@@ -7,7 +7,8 @@ import type { ProjectionParams } from '../domain/projection';
 // Auxiliary (developable) surface, drawn as a fully transparent neon wireframe.
 // The wireframe is the projection's own graticule mapped onto the surface, so
 // the 3D figure and the 2D map always show exactly the same meridians and
-// parallels (including the conic sector cut).
+// parallels (the conic map keeps its flat sector cut, while the rolled cone is
+// a complete surface of revolution).
 export default function AuxSurface({ params }: { params: ProjectionParams }) {
   const { meridians, parallels } = useMemo(
     () => computeAuxGraticule(params),

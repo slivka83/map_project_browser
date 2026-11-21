@@ -689,3 +689,119 @@ describe('fitProjectionToView', () => {
     }
   });
 });
+
+describe('scale normalization', () => {
+  /**
+   * Local linear scale factors at (lon, lat), in units of MAP_SCALE. Measured
+   * by finite differences along the meridian and the parallel: a value of 1
+   * means "projected distance = true spherical distance × MAP_SCALE".
+   */
+  const localScales = (
+    params: ProjectionParams,
+    lon: number,
+    lat: number,
+  ): { meridian: number; parallel: number } => {
+    const projection = getD3Projection(params);
+    const step = 0.01;
+    const stepRad = (step * Math.PI) / 180;
+    const at = (a: number, b: number) =>
+      projection([a, b]) as [number, number];
+    const dLat: [number, number] = [
+      (at(lon, lat + step)[0] - at(lon, lat - step)[0]) / (2 * stepRad),
+      (at(lon, lat + step)[1] - at(lon, lat - step)[1]) / (2 * stepRad),
+    ];
+    const dLon: [number, number] = [
+      (at(lon + step, lat)[0] - at(lon - step, lat)[0]) / (2 * stepRad),
+      (at(lon + step, lat)[1] - at(lon - step, lat)[1]) / (2 * stepRad),
+    ];
+    return {
+      meridian: Math.hypot(dLat[0], dLat[1]) / MAP_SCALE,
+      parallel:
+        Math.hypot(dLon[0], dLon[1]) /
+        (MAP_SCALE * Math.cos((lat * Math.PI) / 180)),
+    };
+  };
+
+  // Latitude of the natural reference point of each family: the (signed)
+  // standard parallel for a cylinder/cone — a southern cone is true at its own
+  // negative parallel — and the tangent point for an azimuthal map.
+  const referenceLatitude = (params: ProjectionParams): number =>
+    params.family === 'cylindrical'
+      ? Math.abs(params.phiOrigin)
+      : params.phiOrigin;
+
+  it('is true (1×MAP_SCALE) at the reference point of every model', () => {
+    const parallels: Record<ProjectionFamily, number[]> = {
+      cylindrical: [0, 30, 60, -45],
+      conic: [10, 45, -45, 85],
+      azimuthal: [0, 30, -30],
+    };
+
+    for (const family of FAMILIES) {
+      for (const distortion of DISTORTIONS) {
+        for (const phiOrigin of parallels[family]) {
+          const label = `${family}/${distortion}/${phiOrigin}`;
+          const params = makeParams({
+            family,
+            distortion,
+            lambda0: 17,
+            phiOrigin,
+          });
+          const lat = referenceLatitude(params);
+          const { meridian, parallel } = localScales(params, 17, lat);
+          expect(meridian, `${label} meridian`).toBeCloseTo(1, 3);
+          expect(parallel, `${label} parallel`).toBeCloseTo(1, 3);
+        }
+      }
+    }
+  });
+
+  it('keeps conformal models conformal away from the reference point', () => {
+    const parallels: Record<ProjectionFamily, number[]> = {
+      cylindrical: [0, 45],
+      conic: [45],
+      azimuthal: [0, 30],
+    };
+    for (const family of FAMILIES) {
+      for (const phiOrigin of parallels[family]) {
+        const label = `${family}/${phiOrigin}`;
+        const params = makeParams({
+          family,
+          distortion: 'conformal',
+          lambda0: -25,
+          phiOrigin,
+        });
+        const lat = referenceLatitude(params) + 25;
+        const { meridian, parallel } = localScales(params, -25, lat);
+        expect(meridian, label).toBeCloseTo(parallel, 6);
+      }
+    }
+  });
+
+  it('keeps equal-area models at unit area scale everywhere', () => {
+    const parallels: Record<ProjectionFamily, number[]> = {
+      cylindrical: [0, 45],
+      conic: [45, -45],
+      azimuthal: [0, 30],
+    };
+    for (const family of FAMILIES) {
+      for (const phiOrigin of parallels[family]) {
+        const label = `${family}/${phiOrigin}`;
+        const params = makeParams({
+          family,
+          distortion: 'equalArea',
+          lambda0: 120,
+          phiOrigin,
+        });
+        for (const offset of [0, 25]) {
+          const lat = referenceLatitude(params) + offset;
+          const { meridian, parallel } = localScales(params, 120, lat);
+          expect(meridian * parallel, `${label} at ${lat}`).toBeCloseTo(
+            1,
+            6,
+          );
+        }
+      }
+    }
+  });
+});
