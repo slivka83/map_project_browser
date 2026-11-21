@@ -14,6 +14,7 @@ import {
   RING_SEGMENTS,
   degToRad,
   radToDeg,
+  safeWorldRadius,
 } from '../constants/geometry';
 import { normalizeProjectionParams } from '../domain/projection';
 import type { ProjectionParams } from '../domain/projection';
@@ -222,7 +223,7 @@ export function computeAuxSphereIntersections(
   radius = RADIUS,
 ): Vec3[][] {
   const surface = computeAuxSurfaceParams(params, radius);
-  const sphereRadius = safeRadius(radius);
+  const sphereRadius = safeWorldRadius(radius);
 
   if (surface.kind === 'plane') {
     // The plane passes through `center - normal·offset` and `center` lies at
@@ -281,10 +282,6 @@ export function computeAuxSphereIntersections(
     circlePoints(r, y, RING_SEGMENTS),
     circlePoints(r, -y, RING_SEGMENTS),
   ];
-}
-
-function safeRadius(radius: number): number {
-  return Number.isFinite(radius) && radius > 0 ? radius : RADIUS;
 }
 
 /** Closed circle of the given radius around `center` inside its own plane. */

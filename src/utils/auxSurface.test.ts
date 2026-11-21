@@ -113,7 +113,6 @@ describe('computeAuxSurfaceParams', () => {
     expect(surface.height).toBeGreaterThanOrEqual(
       CYLINDER_MIN_HEIGHT_FACTOR * RADIUS - 1e-9,
     );
-    closeTo(surface.meridianOffset, degToRad(30), 1e-9);
   });
 
   it('uses the cylinder limit for conic |φ₀| < 10°', () => {
@@ -535,6 +534,59 @@ describe('the auxiliary surface contains the fitted map', () => {
         expect(surface.baseRadius).toBeLessThanOrEqual(
           CONE_MAX_RADIUS_FACTOR * RADIUS + 1e-9,
         );
+      }
+    }
+  });
+
+  it('sizes the cone from the map’s axial reach, not its slant reach', () => {
+    // The map’s drop past the tangent circle is a distance along the cone’s
+    // generator (the flat map’s radial coordinate). It must be converted to
+    // an axial extent through cos(φ₀); using it directly inflated the cone by
+    // up to 1/cos(φ₀) (11× near the pole) and tripped the radius cap early.
+    const cases: Array<[number, DistortionModel, boolean]> = [
+      // [φ₀, distortion, map term dominates the fixed base offset?]
+      [45, 'conformal', true],
+      [-45, 'conformal', true],
+      [45, 'equidistant', false],
+      [60, 'equalArea', false],
+      [85, 'equidistant', false],
+    ];
+
+    for (const [phiOrigin, distortion, exact] of cases) {
+      const label = `${phiOrigin}/${distortion}`;
+      const params = makeParams({
+        family: 'conic',
+        distortion,
+        phiOrigin,
+        scaleFactor: 1,
+      });
+      const surface = computeAuxSurfaceParams(params);
+      if (surface.kind !== 'cone') throw new Error(`expected cone ${label}`);
+
+      // Independent measurement: how far the fitted band’s far edge reaches
+      // along the map plane, from the projection itself. The anchor row is
+      // the cone’s own standard parallel (signed: a southern cone anchors at
+      // −|φ₀|), exactly like buildSurface does.
+      const projection = getD3Projection(params);
+      const anchor = projection([0, phiOrigin]) as [number, number];
+      const band = fitLatitudeBand(params);
+      const farLat = phiOrigin >= 0 ? band.minLat : band.maxLat;
+      const far = projection([0, farLat]) as [number, number];
+      const slant = Math.abs(far[1] - anchor[1]) * (RADIUS / MAP_SCALE);
+      const axial = slant * Math.cos(surface.standardParallelRad);
+
+      // Base position measured from the tangent circle, away from the apex.
+      const apexToTangent = Math.abs(surface.apexY - surface.tangentY);
+      const baseBeyondTangent = surface.height - apexToTangent;
+      // The base is always past the map’s far edge with the 2% slack …
+      expect(baseBeyondTangent, label).toBeGreaterThanOrEqual(
+        axial * AUX_SIZE_MARGIN - 1e-9,
+      );
+      // … and when the map term is the sizing one, it is exactly there:
+      // no unconverted slant inflation (which would overshoot by
+      // axial·(1/cos φ₀ − 1), far beyond the slack).
+      if (exact) {
+        closeTo(baseBeyondTangent, axial * AUX_SIZE_MARGIN, 1e-6);
       }
     }
   });

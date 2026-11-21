@@ -10,7 +10,11 @@ import {
   radToDeg,
 } from '../constants/geometry';
 import { computeAuxSurfaceParams } from './auxSurface';
-import { getD3Projection, rayLatitudeRange } from './projection';
+import {
+  fitLatitudeBand,
+  getD3Projection,
+  rayLatitudeRange,
+} from './projection';
 import { computeCentralMeridianRays } from './rays';
 import { lonLatToVec3, type Vec3 } from './sphereGeometry';
 import type { ProjectionParams } from '../domain/projection';
@@ -50,6 +54,8 @@ describe('computeCentralMeridianRays', () => {
       phiOrigin: 45,
     };
     const range = rayLatitudeRange(params);
+    expect(range).not.toBeNull();
+    if (!range) return;
     const rays = computeCentralMeridianRays(params);
     for (const [start] of rays) {
       const lat = radToDeg(Math.asin(start[1] / RADIUS));
@@ -72,10 +78,11 @@ describe('computeCentralMeridianRays', () => {
     };
     const range = rayLatitudeRange(params);
     expect(range).toEqual({ minLat: -10, maxLat: 85 });
+    if (!range) return;
     const rays = computeCentralMeridianRays(params);
     for (const [start] of rays) {
       const lat = radToDeg(Math.asin(start[1] / RADIUS));
-      expect(lat).toBeGreaterThanOrEqual(range.minLat - 1e-9);
+      expect(lat).toBeGreaterThanOrEqual(-10 - 1e-9);
       expect(lat).toBeLessThanOrEqual(range.maxLat + 1e-9);
     }
   });
@@ -438,12 +445,46 @@ describe('computeCentralMeridianRays', () => {
     // The fan is limited to the fitted conic band, and its endpoints still
     // use the true globe latitudes (not a shifted light-source position).
     const range = rayLatitudeRange(params);
+    expect(range).not.toBeNull();
+    if (!range) return;
     expect(range.minLat).toBeGreaterThan(-RAY_LAT_MAX);
     const first = lonLatToVec3(0, range.minLat, RADIUS);
     const last = lonLatToVec3(0, range.maxLat, RADIUS);
     for (let i = 0; i < 3; i++) {
       closeTo(rays[0][0][i], first[i], 1e-9);
       closeTo(rays[rays.length - 1][0][i], last[i], 1e-9);
+    }
+  });
+
+  it('has a non-empty, pole-free range for every reachable parameter set', () => {
+    // The contract of rayLatitudeRange: whenever the fitted region overlaps
+    // the pole-free band (always, given the current fit spans), the fan
+    // covers exactly that intersection — never a made-up full range.
+    const families = ['cylindrical', 'conic', 'azimuthal'] as const;
+    for (const family of families) {
+      for (let phiOrigin = -90; phiOrigin <= 90; phiOrigin += 5) {
+        const params: ProjectionParams = { ...base, family, phiOrigin };
+        const range = rayLatitudeRange(params);
+        expect(range, `${family}/${phiOrigin}`).not.toBeNull();
+        if (!range) continue;
+        expect(range.minLat, `${family}/${phiOrigin}`).toBeGreaterThanOrEqual(
+          -RAY_LAT_MAX,
+        );
+        expect(range.maxLat, `${family}/${phiOrigin}`).toBeLessThanOrEqual(
+          RAY_LAT_MAX,
+        );
+        expect(range.minLat).toBeLessThan(range.maxLat);
+        // Inside the fitted region itself: a latitude band, or the
+        // central-meridian slice of the azimuthal cap.
+        if (family === 'azimuthal') {
+          expect(range.minLat).toBeGreaterThanOrEqual(phiOrigin - 100);
+          expect(range.maxLat).toBeLessThanOrEqual(phiOrigin + 100);
+        } else if (family === 'conic' && Math.abs(phiOrigin) >= 10) {
+          const band = fitLatitudeBand(params);
+          expect(range.minLat).toBeGreaterThanOrEqual(band.minLat);
+          expect(range.maxLat).toBeLessThanOrEqual(band.maxLat);
+        }
+      }
     }
   });
 });

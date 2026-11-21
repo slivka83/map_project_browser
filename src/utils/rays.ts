@@ -3,7 +3,7 @@
 // come from the same mapping as the 3D wireframe, so the beams and the visible
 // map describe exactly the same region.
 
-import { RADIUS, RAY_COUNT } from '../constants/geometry';
+import { RAY_COUNT, safeWorldRadius } from '../constants/geometry';
 import {
   normalizeProjectionParams,
   type ProjectionParams,
@@ -19,13 +19,14 @@ export interface RayParams extends ProjectionParams {
 
 export function computeCentralMeridianRays(params: RayParams): [Vec3, Vec3][] {
   const normalized = normalizeProjectionParams(params);
-  const worldRadius =
-    Number.isFinite(params.radius) && (params.radius ?? 0) > 0
-      ? (params.radius as number)
-      : RADIUS;
+  const worldRadius = safeWorldRadius(params.radius);
+
+  // An empty intersection with the pole-free band means no ray can honestly
+  // be drawn: the fan must not invent a region the 2D map does not show.
+  const range = rayLatitudeRange(normalized);
+  if (!range) return [];
 
   const { toWorld } = createSurfaceMapping(normalized, worldRadius);
-  const range = rayLatitudeRange(normalized);
   const lon = normalized.lambda0;
 
   const requestedCount = params.rayCount;

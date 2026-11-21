@@ -14,6 +14,7 @@ import {
   clamp,
   degToRad,
   radToDeg,
+  safeWorldRadius,
 } from '../constants/geometry';
 import {
   conicStandardParallel,
@@ -123,8 +124,7 @@ export function computeTangentBasis(
   lat: number,
   radius = RADIUS,
 ): TangentBasis {
-  const sphereRadius =
-    Number.isFinite(radius) && radius > 0 ? radius : RADIUS;
+  const sphereRadius = safeWorldRadius(radius);
   const lonRad = degToRad(lon);
   const latRad = degToRad(lat);
   const sinLon = Math.sin(lonRad);
@@ -186,8 +186,10 @@ function nonNegative(value: number): number {
 //
 // `mapHeight` is the world height of the region the 2D map occupies on the
 // cylinder (measured by auxProjection from the fitted latitude band). The
-// cylinder is at least that tall, otherwise the map's high latitudes would be
-// pressed onto the rim instead of sitting at their own y.
+// cylinder is a tube symmetric about the equatorial plane and the map's
+// equator row is anchored at y = 0, so the required height is twice the
+// larger of the two reaches (north of and south of the equator), not the
+// (smaller) total span between the band edges.
 export function computeCylinder(
   phiOrigin: number,
   scaleFactor: number,
@@ -196,8 +198,7 @@ export function computeCylinder(
 ): CylinderParams {
   const standardParallelDeg = cylindricalStandardParallel(phiOrigin);
   const immersion = normalizeNumericParam('scaleFactor', scaleFactor);
-  const sphereRadius =
-    Number.isFinite(radius) && radius > 0 ? radius : RADIUS;
+  const sphereRadius = safeWorldRadius(radius);
 
   return {
     standardParallelDeg,
@@ -240,11 +241,14 @@ export interface ConeParams {
 // sign·R·sin φ₀ with radius R·cos φ₀, so the generator makes the angle φ₀ with
 // the axis and the apex→tangent axial distance is R·cos²φ₀/sin φ₀.
 //
-// `mapDrop` is how far (in axial world units, away from the apex past the
-// tangent circle) the fitted map region reaches. The cone is always at least
-// that long, otherwise the map's outer latitudes would be pressed onto the base
-// rim. It is measured on the tangent circle, so it does not depend on the
-// immersion shift.
+// `mapDrop` is how far the fitted map region reaches **along the map plane**
+// past the tangent circle, away from the apex, in world units. It is a
+// distance along the cone's generator (the flat map's radial coordinate), so
+// it must be converted to an axial extent through the generator angle:
+// axial = slant·cos φ₀. Adding it unconverted would inflate the cone by up to
+// 1/cos φ₀ (11× near the pole); converting it keeps the base only the
+// AUX_SIZE_MARGIN slack beyond the map's far edge. It is measured on the
+// tangent circle, so it does not depend on the immersion shift.
 export function computeCone(
   phiOrigin: number,
   scaleFactor: number,
@@ -253,8 +257,7 @@ export function computeCone(
 ): ConeParams | null {
   if (isConicCylinderLimit(phiOrigin)) return null;
 
-  const sphereRadius =
-    Number.isFinite(radius) && radius > 0 ? radius : RADIUS;
+  const sphereRadius = safeWorldRadius(radius);
   const immersion = normalizeNumericParam('scaleFactor', scaleFactor);
   const standardParallelDeg = conicStandardParallel(phiOrigin);
   const sign: 1 | -1 = standardParallelDeg < 0 ? -1 : 1;
@@ -273,7 +276,13 @@ export function computeCone(
   const baseYBeforeTruncation =
     -sign * CONE_Y_BASE * sphereRadius + shift;
   const heightFromBase = Math.abs(apexY - baseYBeforeTruncation);
-  const heightFromMap = apexToTangent + nonNegative(mapDrop) * AUX_SIZE_MARGIN;
+  // The map's slant reach past the tangent circle, converted to the cone's
+  // axial direction (generator angle φ₀) and given its safety slack.
+  const heightFromMap =
+    apexToTangent +
+    nonNegative(mapDrop) *
+      Math.cos(standardParallelRad) *
+      AUX_SIZE_MARGIN;
   const maxHeight = (CONE_MAX_RADIUS_FACTOR * sphereRadius) / tan;
   const height = Math.min(
     Math.max(heightFromBase, heightFromMap),

@@ -17,6 +17,7 @@ import {
   AZIMUTHAL_FIT_CAP_DEG,
   CLIP_LAT,
   CONIC_FIT_SPAN_DEG,
+  DEG_EPSILON,
   FIT_MARGIN,
   MAP_SCALE,
   RAY_LAT_MAX,
@@ -140,7 +141,6 @@ export interface LatitudeBand {
 
 const FIT_TARGET_LON_STEP = 5;
 const GEO_CIRCLE_PRECISION = 1;
-const INSIDE_EPSILON = 1e-9;
 
 export function fitLatitudeBand(params: ProjectionParams): LatitudeBand {
   const { family, phiOrigin } = normalizeProjectionParams(params);
@@ -155,13 +155,21 @@ export function fitLatitudeBand(params: ProjectionParams): LatitudeBand {
 }
 
 /**
- * Latitude range of the central-meridian ray fan. It must be the intersection
- * of the same region the map is fitted to (a latitude band or a spherical cap)
- * with the pole-free ray range. Rays outside the fitted region would point at
- * a part of the surface the 2D map does not show, so the fan would no longer
- * explain the visible map.
+ * Latitude range of the central-meridian ray fan: the intersection of the
+ * region the map is fitted to (a latitude band or a spherical cap) with the
+ * pole-free ray range. Rays outside the fitted region would point at a part
+ * of the surface the 2D map does not show, so the fan would no longer explain
+ * the visible map.
+ *
+ * Returns `null` when the intersection is empty: no ray can honestly be
+ * drawn then, and the caller must draw none rather than fall back to some
+ * arbitrary range. With the current fit spans (75°/100° against a ±85°
+ * pole-free band) the intersection is never empty, but the contract stays
+ * explicit instead of relying on that.
  */
-export function rayLatitudeRange(params: ProjectionParams): LatitudeBand {
+export function rayLatitudeRange(
+  params: ProjectionParams,
+): LatitudeBand | null {
   const normalized = normalizeProjectionParams(params);
   const range =
     normalized.family === 'azimuthal'
@@ -173,9 +181,7 @@ export function rayLatitudeRange(params: ProjectionParams): LatitudeBand {
 
   const minLat = Math.max(-RAY_LAT_MAX, range.minLat);
   const maxLat = Math.min(RAY_LAT_MAX, range.maxLat);
-  if (!(minLat < maxLat)) {
-    return { minLat: -RAY_LAT_MAX, maxLat: RAY_LAT_MAX };
-  }
+  if (!(minLat < maxLat)) return null;
   return { minLat, maxLat };
 }
 
@@ -251,13 +257,13 @@ export function isInsideFitTarget(
         normalized.lambda0,
         normalized.phiOrigin,
       ) <=
-      AZIMUTHAL_FIT_CAP_DEG + INSIDE_EPSILON
+      AZIMUTHAL_FIT_CAP_DEG + DEG_EPSILON
     );
   }
 
   const band = fitLatitudeBand(normalized);
   return (
-    lat >= band.minLat - INSIDE_EPSILON && lat <= band.maxLat + INSIDE_EPSILON
+    lat >= band.minLat - DEG_EPSILON && lat <= band.maxLat + DEG_EPSILON
   );
 }
 

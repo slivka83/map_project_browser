@@ -96,3 +96,25 @@ export const clamp = (value: number, min: number, max: number): number =>
 
 export const degToRad = (deg: number): number => (deg * Math.PI) / 180;
 export const radToDeg = (rad: number): number => (rad * 180) / Math.PI;
+
+/**
+ * Tolerance (in degrees) used when deciding whether a geographic point still
+ * belongs to the fitted band/cap. Shared by the projection fit predicates so
+ * `isInsideFitTarget` and the surface mapping can never disagree.
+ */
+export const DEG_EPSILON = 1e-9;
+
+/**
+ * A world radius an algorithm can safely compute with: a non-finite or
+ * non-positive request falls back to the globe radius instead of producing
+ * NaN geometry. One shared definition for the tangent basis, the cylinder,
+ * the cone, the rings and the ray fan.
+ */
+export function safeWorldRadius(
+  value: number | undefined,
+  fallback = RADIUS,
+): number {
+  return typeof value === 'number' && Number.isFinite(value) && value > 0
+    ? value
+    : fallback;
+}

@@ -18,6 +18,7 @@ import type { GeoProjection } from 'd3-geo';
 import {
   AZIMUTHAL_FIT_CAP_DEG,
   AUX_SIZE_MARGIN,
+  DEG_EPSILON,
   MAP_SCALE,
   RADIUS,
   VIEW_CENTER_X,
@@ -25,6 +26,7 @@ import {
   clamp,
   degToRad,
   radToDeg,
+  safeWorldRadius,
 } from '../constants/geometry';
 import { normalizeProjectionParams } from '../domain/projection';
 import type { ProjectionParams } from '../domain/projection';
@@ -46,8 +48,6 @@ export type AuxSurfaceParams =
       kind: 'cylinder';
       radius: number;
       height: number;
-      /** Longitude of the central meridian, radians. */
-      meridianOffset: number;
     }
   | {
       kind: 'cone';
@@ -59,8 +59,6 @@ export type AuxSurfaceParams =
       height: number;
       baseRadius: number;
       tangentY: number;
-      /** Longitude of the central meridian; the seam is opposite it. */
-      meridianOffset: number;
     }
   | {
       kind: 'plane';
@@ -104,10 +102,6 @@ export function azimuthalPlaneRadiusFactor(
   if (distortion === 'conformal') return 2 * Math.tan(cap / 2);
   if (distortion === 'equalArea') return 2 * Math.sin(cap / 2);
   return cap;
-}
-
-function safeRadius(radius: number): number {
-  return Number.isFinite(radius) && radius > 0 ? radius : RADIUS;
 }
 
 /**
@@ -178,8 +172,6 @@ function buildSurface(
   sphereRadius: number,
   projection: GeoProjection,
 ): AuxSurfaceParams {
-  const meridianOffset = degToRad(params.lambda0);
-
   if (params.family === 'azimuthal') {
     const { center, normal, east, north } = computeTangentBasis(
       params.lambda0,
@@ -238,7 +230,6 @@ function buildSurface(
         height: cone.height,
         baseRadius: cone.baseRadius,
         tangentY: cone.tangentY,
-        meridianOffset,
       };
     }
   }
@@ -247,13 +238,15 @@ function buildSurface(
     params.phiOrigin,
     params.scaleFactor,
     sphereRadius,
+    // The cylinder is a tube symmetric about the equatorial plane and the
+    // map's equator row is anchored at y = 0, so the required height is twice
+    // the larger reach (north or south), not the total span between edges.
     2 * Math.max(Math.abs(extent.min), Math.abs(extent.max)),
   );
   return {
     kind: 'cylinder',
     radius: cylinder.radius,
     height: cylinder.height,
-    meridianOffset,
   };
 }
 
@@ -268,7 +261,7 @@ export function computeAuxSurfaceParams(
   radius = RADIUS,
 ): AuxSurfaceParams {
   const normalized = normalizeProjectionParams(params);
-  const sphereRadius = safeRadius(radius);
+  const sphereRadius = safeWorldRadius(radius);
   return buildSurface(normalized, sphereRadius, getD3Projection(normalized));
 }
 
@@ -287,8 +280,6 @@ export interface SurfaceMapping {
   toWorld: (lon: number, lat: number) => Vec3 | null;
 }
 
-const INSIDE_EPSILON = 1e-9;
-
 /**
  * Build the projection + surface mapping once per parameter change. The
  * returned closure is used by both `computeAuxGraticule` and the ray fan, so
@@ -299,7 +290,7 @@ export function createSurfaceMapping(
   radius = RADIUS,
 ): SurfaceMapping {
   const normalized = normalizeProjectionParams(params);
-  const sphereRadius = safeRadius(radius);
+  const sphereRadius = safeWorldRadius(radius);
   const projection = getD3Projection(normalized);
   const surface = buildSurface(normalized, sphereRadius, projection);
   const worldPerPixel = sphereRadius / MAP_SCALE;
@@ -320,8 +311,8 @@ export function createSurfaceMapping(
   const inside = (lon: number, lat: number): boolean => {
     if (band) {
       return (
-        lat >= band.minLat - INSIDE_EPSILON &&
-        lat <= band.maxLat + INSIDE_EPSILON
+        lat >= band.minLat - DEG_EPSILON &&
+        lat <= band.maxLat + DEG_EPSILON
       );
     }
     return (
@@ -331,7 +322,7 @@ export function createSurfaceMapping(
         normalized.lambda0,
         normalized.phiOrigin,
       ) <=
-      AZIMUTHAL_FIT_CAP_DEG + INSIDE_EPSILON
+      AZIMUTHAL_FIT_CAP_DEG + DEG_EPSILON
     );
   };
 

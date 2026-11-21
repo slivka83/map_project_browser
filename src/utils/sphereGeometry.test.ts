@@ -327,6 +327,31 @@ describe('computeCone', () => {
     expect(computeCone(45, 1, RADIUS, Number.NaN)).toEqual(base);
     expect(computeCone(45, 1, RADIUS, -10)).toEqual(base);
   });
+
+  it('converts the map drop from a generator distance to an axial one', () => {
+    // `mapDrop` is measured along the cone's generator (the flat map's radial
+    // coordinate). The cone's axial extent past the tangent circle must be
+    // drop·cos(φ₀), not the raw drop: adding it unconverted inflated the cone
+    // by up to 1/cos(φ₀) and tripped the near-polar radius cap early.
+    const apexToTangent = (phiOrigin: number): number => {
+      const rad = degToRad(Math.abs(phiOrigin));
+      return (RADIUS * Math.cos(rad) ** 2) / Math.sin(rad);
+    };
+
+    const cone45 = computeCone(45, 1, RADIUS, 20);
+    const cone30 = computeCone(30, 1, RADIUS, 15);
+    expect(cone45).not.toBeNull();
+    expect(cone30).not.toBeNull();
+    if (!cone45 || !cone30) return;
+
+    const beyondTangent45 = cone45.height - apexToTangent(45);
+    const beyondTangent30 = cone30.height - apexToTangent(30);
+    closeTo(beyondTangent45, 20 * Math.cos(degToRad(45)) * AUX_SIZE_MARGIN, 1e-9);
+    closeTo(beyondTangent30, 15 * Math.cos(degToRad(30)) * AUX_SIZE_MARGIN, 1e-9);
+    // A larger generator angle converts the same slant into less axial
+    // extent: 15·cos30° < 20·cos45° must still hold after the margin.
+    expect(beyondTangent30).toBeLessThan(beyondTangent45);
+  });
 });
 
 describe('coneRadiusAt / coneSphereIntersections', () => {
