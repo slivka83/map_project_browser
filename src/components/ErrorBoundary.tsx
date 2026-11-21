@@ -1,5 +1,4 @@
 import { Component, type ErrorInfo, type ReactNode } from 'react';
-import { NEON_BLUE } from '../constants/designTokens';
 
 interface Props {
   children: ReactNode;
@@ -41,8 +40,7 @@ export default class ErrorBoundary extends Component<Props, State> {
           <button
             type="button"
             onClick={this.reset}
-            className="rounded border border-neon-blue/50 px-3 py-1 transition hover:bg-neon-blue/10"
-            style={{ color: NEON_BLUE }}
+            className="rounded border border-neon-blue/50 px-3 py-1 text-neon-blue transition hover:bg-neon-blue/10"
           >
             Повторить
           </button>
