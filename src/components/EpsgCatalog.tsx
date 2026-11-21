@@ -287,7 +287,9 @@ export default function EpsgCatalog({ onClose, applyPreset }: Props) {
               {rows.map((entry) => (
                 <tr
                   key={entry.code}
+                  role="button"
                   tabIndex={0}
+                  aria-label={`Выбрать ${entry.code}`}
                   onClick={() => apply(entry)}
                   onKeyDown={(event) => {
                     if (event.key === 'Enter' || event.key === ' ') {

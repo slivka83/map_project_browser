@@ -174,15 +174,15 @@ export default function Dropdown<T extends string = string>({
         <Caret open={open} />
       </button>
       {open && (
-        <ul id={listboxId} className={menuClass}>
+        <ul id={listboxId} role="listbox" className={menuClass}>
           {items.map((option, index) => (
-            <li key={option.value}>
+            <li key={option.value} role="option" aria-selected={option.value === value}>
               <button
                 ref={(element) => {
                   itemRefs.current[index] = element;
                 }}
                 type="button"
-                aria-current={option.value === value ? 'true' : undefined}
+                aria-selected={option.value === value ? 'true' : undefined}
                 onFocus={() => setActiveIndex(index)}
                 onClick={() => {
                   onChange(option.value);

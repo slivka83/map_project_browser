@@ -37,18 +37,13 @@ describe('Dropdown', () => {
     expect(screen.queryByRole('button', { name: 'Бета' })).toBeNull();
   });
 
-  it('marks the active option with aria-current', () => {
+  it('exposes the popup as a listbox with selectable options', () => {
     render(<Dropdown value="b" options={OPTIONS} onChange={() => {}} initialOpen />);
-    expect(
-      screen
-        .getAllByRole('button', { name: 'Бета' })
-        .some((button) => button.getAttribute('aria-current') === 'true'),
-    ).toBe(true);
-    expect(
-      screen
-        .getAllByRole('button', { name: 'Альфа' })
-        .every((button) => button.getAttribute('aria-current') === null),
-    ).toBe(true);
+    expect(screen.getByRole('listbox')).toBeTruthy();
+    const options = screen.getAllByRole('option');
+    expect(options).toHaveLength(2);
+    expect(options[0].getAttribute('aria-selected')).toBe('false');
+    expect(options[1].getAttribute('aria-selected')).toBe('true');
   });
 
   it('falls back to the first option when value is unknown', () => {

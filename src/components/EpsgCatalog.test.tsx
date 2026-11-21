@@ -107,6 +107,13 @@ describe('EpsgCatalog', () => {
     expect(applyPreset).toHaveBeenCalledTimes(1);
   });
 
+  it('exposes each row as an accessible button', () => {
+    setup();
+    const row = screen.getByRole('button', { name: 'Выбрать EPSG:3857' });
+    expect(row).toBeTruthy();
+    expect(row.tagName.toLowerCase()).toBe('tr');
+  });
+
   it('marks presets with unmodelled parameters as approximations', () => {
     setup();
     expect(
