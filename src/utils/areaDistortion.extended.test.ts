@@ -1,12 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import { MAP_SCALE } from '../constants/geometry';
+import { MAP_SCALE, degToRad, radToDeg } from '../constants/geometry';
 import type { ProjectionParams } from '../domain/projection';
 import { PROJECTION_FAMILIES, DISTORTION_MODELS } from '../domain/projection';
 import {
   computeAreaDistortion,
   measureLocalAreaScale,
   areaDistortionSampleLatitudes,
+  areaDistortionSampleRings,
   isCellInsideFitTarget,
+  ringSamplePoint,
 } from './areaDistortion';
 import { createProjectionModel } from './projection';
 
@@ -117,12 +119,16 @@ describe('areaDistortion extended', () => {
     });
   });
 
-  describe('areaDistortionSampleLatitudes', () => {
-    it('returns at least one row for every family', () => {
-      for (const family of PROJECTION_FAMILIES) {
+  describe('areaDistortionSampleLatitudes / areaDistortionSampleRings', () => {
+    it('tiles band families by rows and the azimuthal cap by rings', () => {
+      for (const family of ['cylindrical', 'conic'] as const) {
         const model = createProjectionModel(makeParams({ family }));
         expect(areaDistortionSampleLatitudes(model).length).toBeGreaterThan(0);
+        expect(areaDistortionSampleRings(model)).toHaveLength(0);
       }
+      const cap = createProjectionModel(makeParams({ family: 'azimuthal' }));
+      expect(areaDistortionSampleRings(cap).length).toBeGreaterThan(0);
+      expect(areaDistortionSampleLatitudes(cap)).toHaveLength(0);
     });
 
     it('returns evenly spaced rows', () => {
@@ -130,6 +136,31 @@ describe('areaDistortion extended', () => {
       const rows = areaDistortionSampleLatitudes(model);
       for (let i = 1; i < rows.length; i++) {
         expect(rows[i]).toBeGreaterThan(rows[i - 1]);
+      }
+    });
+
+    it('returns evenly spaced rings', () => {
+      const model = createProjectionModel(makeParams({ family: 'azimuthal' }));
+      const rings = areaDistortionSampleRings(model);
+      for (let i = 1; i < rings.length; i++) {
+        expect(rings[i]).toBeGreaterThan(rings[i - 1]);
+      }
+    });
+  });
+
+  describe('ringSamplePoint', () => {
+    it('sits exactly at the requested angular distance from the tangent point', () => {
+      for (const phiOrigin of [-90, -45, 0, 45, 90]) {
+        for (const theta of [0.25, 30, 60, 99.75]) {
+          const [lon, lat] = ringSamplePoint(10, phiOrigin, theta);
+          expect(Math.abs(lat)).toBeLessThan(90);
+          const cosDistance =
+            Math.sin(degToRad(phiOrigin)) * Math.sin(degToRad(lat)) +
+            Math.cos(degToRad(phiOrigin)) *
+              Math.cos(degToRad(lat)) *
+              Math.cos(degToRad(lon - 10));
+          closeTo(radToDeg(Math.acos(cosDistance)), theta, 1e-9);
+        }
       }
     });
   });

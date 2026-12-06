@@ -38,6 +38,7 @@ import {
 import {
   computeAreaDistortion,
   areaDistortionSampleLatitudes,
+  areaDistortionSampleRings,
   measureLocalAreaScale,
   isCellInsideFitTarget,
 } from './areaDistortion';
@@ -317,7 +318,7 @@ describe('cross-functional cell fitting', () => {
   }
 });
 
-describe('cross-functional sample latitudes tiling', () => {
+describe('cross-functional sample tiling', () => {
   for (const family of PROJECTION_FAMILIES) {
     for (const phiOrigin of phiOriginsFor(family)) {
       const params = makeParams({ family, phiOrigin });
@@ -325,16 +326,27 @@ describe('cross-functional sample latitudes tiling', () => {
 
       it(`tiles the fitted region for ${label}`, () => {
         const model = createProjectionModel(params);
-        const latitudes = areaDistortionSampleLatitudes(model);
-        expect(latitudes.length).toBeGreaterThan(0);
-
         if (model.band) {
+          // Band families are tiled by latitude rows.
+          const latitudes = areaDistortionSampleLatitudes(model);
+          expect(latitudes.length).toBeGreaterThan(0);
           const first = latitudes[0];
           const last = latitudes[latitudes.length - 1];
           expect(first).toBeGreaterThanOrEqual(model.band.minLat - DEG_EPSILON);
           expect(first).toBeLessThanOrEqual(model.band.minLat + 0.5);
           expect(last).toBeGreaterThanOrEqual(model.band.maxLat - 0.5);
           expect(last).toBeLessThanOrEqual(model.band.maxLat + DEG_EPSILON);
+          expect(areaDistortionSampleRings(model)).toHaveLength(0);
+        } else {
+          // A cap is tiled by rings of constant angular distance.
+          const rings = areaDistortionSampleRings(model);
+          const cap = model.capRadiusDeg ?? 0;
+          expect(rings.length).toBeGreaterThan(0);
+          expect(rings[0]).toBeGreaterThan(0);
+          expect(rings[0]).toBeLessThanOrEqual(0.5);
+          expect(rings[rings.length - 1]).toBeGreaterThanOrEqual(cap - 0.5);
+          expect(rings[rings.length - 1]).toBeLessThan(cap);
+          expect(areaDistortionSampleLatitudes(model)).toHaveLength(0);
         }
       });
     }

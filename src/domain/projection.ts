@@ -58,11 +58,15 @@ export const DEFAULT_PHI_ORIGIN: Record<ProjectionFamily, number> = {
   azimuthal: 0,
 };
 
-export const NUMERIC_PARAM_RANGES: Record<NumericParam, NumericParamRange> = {
+/**
+ * Numeric parameters with one global range. `phiOrigin` is deliberately absent:
+ * its range depends on the family and lives in `PHI_ORIGIN_RANGES`, so every
+ * parameter has exactly one source of truth for its limits.
+ */
+export type RangeBoundedParam = Exclude<NumericParam, 'phiOrigin'>;
+
+export const NUMERIC_PARAM_RANGES: Record<RangeBoundedParam, NumericParamRange> = {
   lambda0: { min: -180, max: 180, step: 1 },
-  // EPSG presets use half-degree latitudes (e.g. Lambert-93 at 46.5°), so the
-  // control must not snap them to whole degrees.
-  phiOrigin: { min: -90, max: 90, step: 0.5 },
   scaleFactor: { min: 0.9, max: 1.1, step: 0.01 },
 };
 
@@ -81,14 +85,15 @@ export const NUMERIC_PARAM_RANGES: Record<NumericParam, NumericParamRange> = {
  * a lie the user can see.
  */
 export const PHI_ORIGIN_RANGES: Record<ProjectionFamily, NumericParamRange> = {
+  // EPSG presets use half-degree latitudes (e.g. Lambert-93 at 46.5°), so the
+  // control must not snap them to whole degrees.
   cylindrical: { min: -85, max: 85, step: 0.5 },
   conic: { min: -85, max: 85, step: 0.5 },
   azimuthal: { min: -90, max: 90, step: 0.5 },
 };
 
-const NUMERIC_PARAM_DEFAULTS: Record<NumericParam, number> = {
+const NUMERIC_PARAM_DEFAULTS: Record<RangeBoundedParam, number> = {
   lambda0: 0,
-  phiOrigin: 0,
   scaleFactor: 1,
 };
 
@@ -106,7 +111,8 @@ export function isDistortionModel(value: unknown): value is DistortionModel {
 export function isNumericParam(value: unknown): value is NumericParam {
   return (
     typeof value === 'string' &&
-    Object.prototype.hasOwnProperty.call(NUMERIC_PARAM_RANGES, value)
+    (value === 'phiOrigin' ||
+      Object.prototype.hasOwnProperty.call(NUMERIC_PARAM_RANGES, value))
   );
 }
 
@@ -114,8 +120,14 @@ export function isNumericParam(value: unknown): value is NumericParam {
  * Clamp one numeric parameter to its documented range.
  * Non-finite values fall back to the parameter's neutral default; callers that
  * need to *ignore* an invalid input must check `Number.isFinite` first.
+ *
+ * `phiOrigin` is not accepted here: use `normalizePhiOrigin(family, value)`,
+ * because its range depends on the family.
  */
-export function normalizeNumericParam(key: NumericParam, value: number): number {
+export function normalizeNumericParam(
+  key: RangeBoundedParam,
+  value: number,
+): number {
   if (!Number.isFinite(value)) return NUMERIC_PARAM_DEFAULTS[key];
   const { min, max } = NUMERIC_PARAM_RANGES[key];
   return Math.min(max, Math.max(min, value));

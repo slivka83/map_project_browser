@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { EPSG_PRESETS } from './epsgPresets';
-import { NUMERIC_PARAM_RANGES } from '../domain/projection';
+import { NUMERIC_PARAM_RANGES, PHI_ORIGIN_RANGES } from '../domain/projection';
 import { getD3Projection } from '../utils/projection';
 
 describe('EPSG_PRESETS', () => {
@@ -37,9 +37,9 @@ describe('EPSG_PRESETS', () => {
     }
   });
 
-  it('every preset lies on the UI slider steps', () => {
+  it('every preset lies on the UI slider steps and inside its family range', () => {
     for (const entry of EPSG_PRESETS) {
-      for (const key of ['lambda0', 'phiOrigin', 'scaleFactor'] as const) {
+      for (const key of ['lambda0', 'scaleFactor'] as const) {
         const { min, step } = NUMERIC_PARAM_RANGES[key];
         const steps = (entry.params[key] - min) / step;
         expect(
@@ -47,6 +47,18 @@ describe('EPSG_PRESETS', () => {
           `${entry.code} ${key}=${entry.params[key]}`,
         ).toBeLessThan(1e-9);
       }
+
+      // φ₀ has a family-dependent range, so the preset must sit on *that*
+      // slider's step and inside its limits (a conic standard parallel beyond
+      // 85° would be clamped away).
+      const range = PHI_ORIGIN_RANGES[entry.params.family];
+      const steps = (entry.params.phiOrigin - range.min) / range.step;
+      expect(
+        Math.abs(steps - Math.round(steps)),
+        `${entry.code} phiOrigin=${entry.params.phiOrigin}`,
+      ).toBeLessThan(1e-9);
+      expect(entry.params.phiOrigin).toBeGreaterThanOrEqual(range.min);
+      expect(entry.params.phiOrigin).toBeLessThanOrEqual(range.max);
     }
   });
 

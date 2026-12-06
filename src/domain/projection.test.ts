@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
   DEFAULT_DISTORTION,
+  NUMERIC_PARAM_RANGES,
+  PHI_ORIGIN_RANGES,
   defaultParamsForFamily,
   isDistortionModel,
   isNumericParam,
@@ -33,7 +35,6 @@ describe('projection domain', () => {
   it('clamps numeric parameters to the documented ranges', () => {
     expect(normalizeNumericParam('lambda0', 200)).toBe(180);
     expect(normalizeNumericParam('lambda0', -200)).toBe(-180);
-    expect(normalizeNumericParam('phiOrigin', 100)).toBe(90);
     expect(normalizeNumericParam('scaleFactor', 0.5)).toBe(0.9);
     expect(normalizeNumericParam('scaleFactor', 2)).toBe(1.1);
     expect(normalizeNumericParam('scaleFactor', 1.05)).toBe(1.05);
@@ -41,8 +42,25 @@ describe('projection domain', () => {
 
   it('replaces non-finite numeric values with defaults', () => {
     expect(normalizeNumericParam('lambda0', Number.NaN)).toBe(0);
-    expect(normalizeNumericParam('phiOrigin', Number.POSITIVE_INFINITY)).toBe(0);
     expect(normalizeNumericParam('scaleFactor', Number.NEGATIVE_INFINITY)).toBe(1);
+  });
+
+  it('keeps the origin latitude out of the global numeric ranges', () => {
+    // φ₀ has a family-dependent range, so it must not be listed twice.
+    expect(Object.keys(NUMERIC_PARAM_RANGES).sort()).toEqual([
+      'lambda0',
+      'scaleFactor',
+    ]);
+    expect(PHI_ORIGIN_RANGES.cylindrical).toEqual({
+      min: -85,
+      max: 85,
+      step: 0.5,
+    });
+    expect(PHI_ORIGIN_RANGES.azimuthal).toEqual({
+      min: -90,
+      max: 90,
+      step: 0.5,
+    });
   });
 
   it('normalizes a full parameter set', () => {

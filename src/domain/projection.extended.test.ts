@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  NUMERIC_PARAM_RANGES,
   defaultParamsForFamily,
   isDistortionModel,
   isNumericParam,
@@ -69,13 +70,6 @@ describe('projection domain extended', () => {
       expect(normalizeNumericParam('lambda0', -181)).toBe(-180);
     });
 
-    it('clamps phiOrigin at boundaries', () => {
-      expect(normalizeNumericParam('phiOrigin', 90)).toBe(90);
-      expect(normalizeNumericParam('phiOrigin', -90)).toBe(-90);
-      expect(normalizeNumericParam('phiOrigin', 91)).toBe(90);
-      expect(normalizeNumericParam('phiOrigin', -91)).toBe(-90);
-    });
-
     it('clamps scaleFactor at boundaries', () => {
       expect(normalizeNumericParam('scaleFactor', 0.9)).toBe(0.9);
       expect(normalizeNumericParam('scaleFactor', 1.1)).toBe(1.1);
@@ -85,8 +79,15 @@ describe('projection domain extended', () => {
 
     it('returns defaults for non-finite values', () => {
       expect(normalizeNumericParam('lambda0', Number.NaN)).toBe(0);
-      expect(normalizeNumericParam('phiOrigin', Number.NaN)).toBe(0);
       expect(normalizeNumericParam('scaleFactor', Number.NaN)).toBe(1);
+    });
+
+    it('does not own the origin latitude', () => {
+      // φ₀ is range-limited per family (see normalizePhiOrigin), so the global
+      // table must not carry a second, competing range for it.
+      expect(
+        Object.prototype.hasOwnProperty.call(NUMERIC_PARAM_RANGES, 'phiOrigin'),
+      ).toBe(false);
     });
   });
 

@@ -5,25 +5,40 @@
 // MAP_SCALE. The nominal local area scale is therefore MAP_SCALE². For each
 // sample we compare the projected area with the true spherical area and
 // average the absolute relative deviation, weighted by the exact spherical
-// area (sin φ_north − sin φ_south) of the strip the sample stands for.
+// area the sample stands for.
 //
-// The samples **tile** the fitted region: the latitude rows are strips of at
-// most half a degree covering the band/cap from edge to edge. A weighted mean
-// over a tiling is a midpoint quadrature of the exact area-weighted mean over
-// the region, so the metric converges to the documented quantity instead of
-// overshooting it wherever the distortion piles up at the edges — the old 5°
-// row grid reported ≈270% for Mercator over ±85° where the exact mean is
-// ≈214%. The outermost rows carry the largest distortion and are included.
+// The samples **tile** the fitted region:
+//
+//   * band families (cylinder, cone) — latitude rows in strips of at most half
+//     a degree from edge to edge of the fitted band, times a fixed 5° longitude
+//     grid over the whole parallel (minus the seam cell). The area scale of a
+//     normal-aspect projection depends on latitude alone, so one cell per grid
+//     column is exact in longitude and the row weight is the exact strip area
+//     `Δλ·(sin φ_north − sin φ_south)`;
+//   * azimuthal family — rings of constant angular distance θ from the tangent
+//     point, in steps of at most half a degree out to the cap's edge. The area
+//     scale of an azimuthal projection depends on θ alone, so one cell per ring
+//     is exact around the ring and the weight is the ring's exact area
+//     `2π·(cos θ_inner − cos θ_outer)`.
+//
+// A weighted mean over such a tiling is a midpoint quadrature of the exact
+// area-weighted mean over the region, so the metric converges to the documented
+// quantity instead of overshooting it wherever the distortion piles up at the
+// edges — the old 5° row grid reported ≈270% for Mercator over ±85° where the
+// exact mean is ≈214%.
 //
 // Equal-area projections report ~0%. Conformal/equidistant projections report a
 // positive percentage. Unlike the old "excess over the least-distorted cell"
 // metric, compression and stretching are both counted, so a secant projection
 // is at its true scale (0%) on its standard parallel.
 
+import type { GeoProjection } from 'd3-geo';
 import {
   MAP_SCALE,
+  clamp,
   degToRad,
   normalizeLongitude,
+  radToDeg,
 } from '../constants/geometry';
 import {
   normalizeProjectionParams,
@@ -32,7 +47,7 @@ import {
 import {
   createProjectionModel,
   fitLatitudeBand,
-  isInsideFitTarget,
+  isInsideNormalizedFitTarget,
   type LatitudeBand,
   type ProjectionModel,
 } from './projection';
@@ -40,17 +55,18 @@ import {
 const SAMPLE_STEP_DEG = 5;
 const SAMPLE_HALF_SIZE_DEG = 0.1;
 /**
- * Latitude rows tile the fitted range in strips of at most this many degrees.
- * Fine enough that the weighted mean over the samples is an accurate
- * quadrature of the area-weighted mean over the region: the integrand
- * |ratio − 1|·cos φ grows sharply towards the edges of a band like ±85°, and a
- * coarse row grid overstates it (5° rows overshot Mercator by ~26%).
+ * Latitude rows (band) and rings (cap) tile the fitted region in strips of at
+ * most this many degrees. Fine enough that the weighted mean over the samples
+ * is an accurate quadrature of the area-weighted mean over the region: the
+ * integrand |ratio − 1|·cos φ grows sharply towards the edges of a band like
+ * ±85°, and a coarse row grid overstates it (5° rows overshot Mercator by
+ * ~26%).
  */
 const SAMPLE_ROW_STEP_DEG = 0.5;
 const NOMINAL_AREA_SCALE = MAP_SCALE * MAP_SCALE;
 
 type Point = [number, number];
-type Projection = ReturnType<typeof createProjectionModel>['projection'];
+type Projection = GeoProjection;
 
 function orient(a: Point, b: Point, c: Point): number {
   return (b[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (b[1] - a[1]);
@@ -135,7 +151,8 @@ function isNearProjectionSeam(
  * azimuthal cap, contradicting the “same region as the map” definition.
  *
  * `band` is `null` for the azimuthal family, which is fitted to a spherical
- * cap: there the four corners of the cell are checked instead.
+ * cap: there the four corners of the cell are checked with the documented
+ * fit-target predicate instead.
  */
 function cellFits(
   normalized: ProjectionParams,
@@ -147,7 +164,7 @@ function cellFits(
   if (!band) {
     for (const dLon of [-halfSize, halfSize]) {
       for (const dLat of [-halfSize, halfSize]) {
-        if (!isInsideFitTarget(normalized, lon + dLon, lat + dLat)) {
+        if (!isInsideNormalizedFitTarget(normalized, lon + dLon, lat + dLat)) {
           return false;
         }
       }
@@ -157,9 +174,6 @@ function cellFits(
 
   const tolerance = 1e-9;
   return (
-    // Keep calling isInsideFitTarget for the band families too: it is the
-    // documented predicate, and tests replace it to simulate an empty sample.
-    isInsideFitTarget(normalized, lon, lat) &&
     lat - halfSize >= band.minLat - tolerance &&
     lat + halfSize <= band.maxLat + tolerance
   );
@@ -181,15 +195,24 @@ export function isCellInsideFitTarget(
   );
 }
 
+interface SampleStrips {
+  /** Height (degrees) of the strip each sample represents. */
+  stripHeight: number;
+  /** Strip centres, spread evenly over the fitted range. */
+  centres: number[];
+}
+
 /**
- * Latitude rows sampled by the metric.
+ * Latitude rows sampled by the metric for the band families.
  *
- * The rows are strip centres that tile the fitted latitude range (the band, or
- * the cap's latitude span) with strips of at most `SAMPLE_ROW_STEP_DEG`. The
- * tiling reaches both edges, so the outermost rows — which carry the largest
- * distortion — are measured too, and the weighted mean over the samples
- * converges to the exact area-weighted mean over the region instead of
- * depending on where the sample grid happens to fall.
+ * The rows are strip centres that tile the fitted band with strips of at most
+ * `SAMPLE_ROW_STEP_DEG`. The tiling reaches both edges, so the outermost rows —
+ * which carry the largest distortion — are measured too, and the weighted mean
+ * over the samples converges to the exact area-weighted mean over the band
+ * instead of depending on where the sample grid happens to fall.
+ *
+ * Empty for the azimuthal family: a cap is tiled by rings of constant angular
+ * distance (see `areaDistortionSampleRings`).
  */
 export function areaDistortionSampleLatitudes(
   model: ProjectionModel,
@@ -197,37 +220,76 @@ export function areaDistortionSampleLatitudes(
   return sampleRowsFor(model)?.centres ?? [];
 }
 
-interface SampleRows {
-  /** Height (degrees) of the latitude strip each row represents. */
-  stripHeight: number;
-  /** Strip centres, spread evenly over the fitted latitude range. */
-  centres: number[];
+/**
+ * Rings (angular distance from the tangent point, degrees) sampled by the
+ * metric for the azimuthal family. The rings tile the cap from the tangent
+ * point out to its edge in steps of at most `SAMPLE_ROW_STEP_DEG`.
+ *
+ * Empty for the band families, which are tiled by latitude rows instead.
+ */
+export function areaDistortionSampleRings(model: ProjectionModel): number[] {
+  return sampleRingsFor(model)?.centres ?? [];
 }
 
-function sampleRowsFor(model: ProjectionModel): SampleRows | null {
-  let minLat: number;
-  let maxLat: number;
+function sampleRowsFor(model: ProjectionModel): SampleStrips | null {
+  const band = model.band;
+  if (!band) return null;
 
-  if (model.band) {
-    minLat = model.band.minLat;
-    maxLat = model.band.maxLat;
-  } else {
-    const centre = model.params.phiOrigin;
-    const cap = model.capRadiusDeg ?? 0;
-    minLat = Math.max(-90, centre - cap);
-    maxLat = Math.min(90, centre + cap);
-  }
-
-  const range = maxLat - minLat;
+  const range = band.maxLat - band.minLat;
   if (!(range > 0)) return null;
 
   const count = Math.max(1, Math.ceil(range / SAMPLE_ROW_STEP_DEG));
   const stripHeight = range / count;
   const centres: number[] = [];
   for (let index = 0; index < count; index++) {
-    centres.push(minLat + (index + 0.5) * stripHeight);
+    centres.push(band.minLat + (index + 0.5) * stripHeight);
   }
   return { stripHeight, centres };
+}
+
+function sampleRingsFor(model: ProjectionModel): SampleStrips | null {
+  if (model.band) return null;
+  const cap = model.capRadiusDeg ?? 0;
+  if (!(cap > 0)) return null;
+
+  const count = Math.max(1, Math.ceil(cap / SAMPLE_ROW_STEP_DEG));
+  const stripHeight = cap / count;
+  const centres: number[] = [];
+  for (let index = 0; index < count; index++) {
+    centres.push((index + 0.5) * stripHeight);
+  }
+  return { stripHeight, centres };
+}
+
+/**
+ * A point on the ring of angular distance `theta` from the tangent point, at
+ * bearing 90° (due east of the tangent point):
+ *
+ *   sin φ = sin φ₀·cos θ,   Δλ = atan2(sin θ, cos φ₀·cos θ).
+ *
+ * That bearing keeps the sample away from both poles, where a lon/lat cell
+ * degenerates, and its angular distance from the tangent point is exactly
+ * `theta`, so the measured area scale is the ring's.
+ */
+export function ringSamplePoint(
+  lambda0: number,
+  phiOrigin: number,
+  theta: number,
+): Point {
+  const phi0 = degToRad(phiOrigin);
+  const t = degToRad(theta);
+  const lat = radToDeg(Math.asin(clamp(Math.sin(phi0) * Math.cos(t), -1, 1)));
+  const lon =
+    lambda0 + radToDeg(Math.atan2(Math.sin(t), Math.cos(phi0) * Math.cos(t)));
+  return [lon, lat];
+}
+
+/** Region the metric measures; defaults to the region the map is fitted to. */
+export interface AreaDistortionRegion {
+  /** Latitude band to measure. `null` measures the spherical cap instead. */
+  band?: LatitudeBand | null;
+  /** Angular radius (degrees) of the cap when `band` is `null`. */
+  capRadiusDeg?: number;
 }
 
 /**
@@ -241,74 +303,95 @@ function sampleRowsFor(model: ProjectionModel): SampleRows | null {
  * fitted one: the nominal area `MAP_SCALE²` would otherwise no longer match
  * the projection's actual reference scale.
  *
- * Each sample carries the exact spherical area of the latitude strip it tiles
- * (the Δλ factor is common to every sample and cancels), so the weighted mean
+ * Each sample carries the exact spherical area it stands for (a latitude strip
+ * for the band families, a ring for the azimuthal family), so the weighted mean
  * over the samples converges to the exact area-weighted mean of `|ratio − 1|`
  * over the fitted region.
+ *
+ * `region` overrides the measured region (band and/or cap radius). It exists so
+ * the “nothing measurable” contract can be exercised on a degenerate region
+ * without reaching into the module's internals.
  */
 export function computeAreaDistortion(
   params: ProjectionParams,
+  region?: AreaDistortionRegion,
 ): number | null {
   const normalized = normalizeProjectionParams(params);
-  const model = createProjectionModel(normalized);
+  const base = createProjectionModel(normalized);
+  const model: ProjectionModel = region
+    ? {
+        ...base,
+        band: 'band' in region ? (region.band ?? null) : base.band,
+        capRadiusDeg:
+          'capRadiusDeg' in region
+            ? (region.capRadiusDeg ?? null)
+            : base.capRadiusDeg,
+      }
+    : base;
   const projection = model.projection;
-  const skipSeam = normalized.family !== 'azimuthal';
 
   // The same predicate the exported helper uses, but with the model's band
   // resolved once instead of per sample.
   const half = SAMPLE_HALF_SIZE_DEG;
   const band = model.band;
-  const cellInside = (lon: number, lat: number): boolean =>
-    cellFits(normalized, band, lon, lat, half);
-
-  const rows = sampleRowsFor(model);
-  if (!rows) return null;
 
   let numerator = 0;
   let denominator = 0;
 
-  for (const lat of rows.centres) {
-    const south = lat - rows.stripHeight / 2;
-    const north = lat + rows.stripHeight / 2;
-    // A cell entirely inside the sphere is required for the exact spherical
-    // area formula.
-    if (south < -90 || north > 90) continue;
+  const accumulate = (lon: number, lat: number, weight: number): void => {
+    if (!cellFits(normalized, band, lon, lat, half)) return;
+    const scale = measureLocalAreaScale(projection, lon, lat, half);
+    if (scale == null) return;
+    const ratio = scale / NOMINAL_AREA_SCALE;
+    if (!Number.isFinite(ratio)) return;
+    numerator += weight * Math.abs(ratio - 1);
+    denominator += weight;
+  };
 
-    for (let lon = -180; lon < 180; lon += SAMPLE_STEP_DEG) {
-      if (
-        skipSeam &&
-        isNearProjectionSeam(
-          lon,
-          normalized.lambda0,
-          SAMPLE_HALF_SIZE_DEG,
-        )
-      ) {
-        continue;
-      }
-      if (!cellInside(lon, lat)) {
-        continue;
-      }
+  if (band) {
+    const rows = sampleRowsFor(model);
+    if (!rows) return null;
 
-      const scale = measureLocalAreaScale(
-        projection,
-        lon,
-        lat,
-        SAMPLE_HALF_SIZE_DEG,
-      );
-      if (scale == null) continue;
+    for (const lat of rows.centres) {
+      const south = lat - rows.stripHeight / 2;
+      const north = lat + rows.stripHeight / 2;
+      // A cell entirely inside the sphere is required for the exact spherical
+      // area formula.
+      if (south < -90 || north > 90) continue;
 
-      const ratio = scale / NOMINAL_AREA_SCALE;
-      if (!Number.isFinite(ratio)) continue;
-
-      // Exact spherical area of the strip the sample stands for, up to the
-      // common Δλ factor: ∫ sin φ dφ = sin φ_north - sin φ_south. Using cos φ
+      // Exact spherical area of the strip the row tiles, up to the common
+      // longitude factor: ∫ sin φ dφ = sin φ_north − sin φ_south. Using cos φ
       // here would only be a first-order approximation of the same weight.
-      const weight =
+      const stripWeight =
         Math.sin(degToRad(north)) - Math.sin(degToRad(south));
-      if (!(weight > 0)) continue;
+      if (!(stripWeight > 0)) continue;
 
-      numerator += weight * Math.abs(ratio - 1);
-      denominator += weight;
+      for (let lon = -180; lon < 180; lon += SAMPLE_STEP_DEG) {
+        if (isNearProjectionSeam(lon, normalized.lambda0, half)) continue;
+        accumulate(lon, lat, stripWeight * SAMPLE_STEP_DEG);
+      }
+    }
+  } else {
+    const rings = sampleRingsFor(model);
+    if (!rings) return null;
+
+    for (const theta of rings.centres) {
+      const inner = Math.max(0, theta - rings.stripHeight / 2);
+      const outer = theta + rings.stripHeight / 2;
+      // Exact area of the ring, in the same “degrees × sin” units the band rows
+      // use: 2π·(cos θ_inner − cos θ_outer) = 360°·(cos θ_inner − cos θ_outer).
+      // (cos θ_inner − cos θ_outer stays positive beyond θ = 90°, where
+      // sin θ_outer − sin θ_inner would flip sign.)
+      const ringWeight =
+        360 * (Math.cos(degToRad(inner)) - Math.cos(degToRad(outer)));
+      if (!(ringWeight > 0)) continue;
+
+      const [lon, lat] = ringSamplePoint(
+        normalized.lambda0,
+        normalized.phiOrigin,
+        theta,
+      );
+      accumulate(lon, lat, ringWeight);
     }
   }
 

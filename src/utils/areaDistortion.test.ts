@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   areaDistortionSampleLatitudes,
+  areaDistortionSampleRings,
   computeAreaDistortion,
   isCellInsideFitTarget,
   measureLocalAreaScale,
@@ -397,23 +398,28 @@ describe('computeAreaDistortion equals the exact area-weighted mean', () => {
     const expected = referenceCap((theta) =>
       theta === 0 ? 1 : (theta * RAD) / Math.sin(theta * RAD),
     );
-    const actual = metric(
-      makeParams({
-        family: 'azimuthal',
-        distortion: 'equidistant',
-        phiOrigin: 0,
-      }),
-    );
-    // The 5° longitude grid quantizes the circular cap edge by up to half a
-    // column, so the cap models are checked to one percentage point.
-    expect(Math.abs(actual - expected)).toBeLessThan(1);
+    for (const phiOrigin of [0, 30, 45, 90, -90]) {
+      const actual = metric(
+        makeParams({
+          family: 'azimuthal',
+          distortion: 'equidistant',
+          phiOrigin,
+        }),
+      );
+      // A cap is tiled by rings of constant angular distance, so the only
+      // quadrature error left is the half-degree step in θ.
+      expect(
+        Math.abs(actual - expected),
+        `phiOrigin=${phiOrigin}`,
+      ).toBeLessThan(0.05);
+    }
   });
 
   it('stereographic over the 100° cap: the ratio is sec⁴(θ/2)', () => {
     const expected = referenceCap((theta) =>
       Math.pow(1 / Math.cos((theta / 2) * RAD), 4),
     );
-    for (const phiOrigin of [0, 30]) {
+    for (const phiOrigin of [0, 30, 45, 90, -90]) {
       const actual = metric(
         makeParams({
           family: 'azimuthal',
@@ -424,8 +430,47 @@ describe('computeAreaDistortion equals the exact area-weighted mean', () => {
       expect(
         Math.abs(actual - expected),
         `phiOrigin=${phiOrigin}`,
-      ).toBeLessThan(1);
+      ).toBeLessThan(0.05);
     }
+  });
+
+  it('is invariant to the tangent point and central meridian of an azimuthal map', () => {
+    // The area scale of an azimuthal projection depends only on the angular
+    // distance from the tangent point, so moving the cap must not move the
+    // metric — a grid aligned to the geographic axes used to break this.
+    const base = metric(
+      makeParams({ family: 'azimuthal', distortion: 'conformal' }),
+    );
+    for (const phiOrigin of [30, 45, 60, 90, -90]) {
+      for (const lambda0 of [0, 37, -120]) {
+        const rotated = metric(
+          makeParams({
+            family: 'azimuthal',
+            distortion: 'conformal',
+            lambda0,
+            phiOrigin,
+          }),
+        );
+        expect(
+          Math.abs(rotated - base),
+          `phiOrigin=${phiOrigin} lambda0=${lambda0}`,
+        ).toBeLessThan(0.01);
+      }
+    }
+  });
+
+  it('tiles an azimuthal cap with rings from the tangent point to its edge', () => {
+    const model = createProjectionModel(
+      makeParams({ family: 'azimuthal', distortion: 'conformal' }),
+    );
+    const rings = areaDistortionSampleRings(model);
+    expect(rings.length).toBeGreaterThan(150);
+    const step = rings[1] - rings[0];
+    expect(step).toBeLessThanOrEqual(0.5 + 1e-9);
+    expect(rings[0]).toBeCloseTo(step / 2, 9);
+    expect(rings[rings.length - 1]).toBeCloseTo(100 - step / 2, 9);
+    // The cap is not tiled by latitude rows.
+    expect(areaDistortionSampleLatitudes(model)).toHaveLength(0);
   });
 
   it('sample rows tile the fitted band at half a degree', () => {

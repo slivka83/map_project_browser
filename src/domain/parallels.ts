@@ -20,19 +20,23 @@ import {
   CYLINDER_MAX_PARALLEL,
 } from '../constants/geometry';
 import {
-  normalizeNumericParam,
+  normalizePhiOrigin,
   type ProjectionFamily,
 } from './projection';
+
+// A non-finite request must never poison the geometry. The equator is the
+// neutral fallback here; the *stored* parameter is normalized per family by
+// `normalizePhiOrigin` before it ever reaches these helpers.
+function finiteLatitude(value: number): number {
+  return Number.isFinite(value) ? value : 0;
+}
 
 /**
  * Magnitude of the standard parallel of a normal cylindrical projection.
  * A normal cylinder is symmetric about the equator, so the sign is ignored.
  */
 export function cylindricalStandardParallel(phiOrigin: number): number {
-  return Math.min(
-    Math.abs(normalizeNumericParam('phiOrigin', phiOrigin)),
-    CYLINDER_MAX_PARALLEL,
-  );
+  return Math.min(Math.abs(finiteLatitude(phiOrigin)), CYLINDER_MAX_PARALLEL);
 }
 
 /**
@@ -40,7 +44,7 @@ export function cylindricalStandardParallel(phiOrigin: number): number {
  * southern cone, not an absolute value with a flipped group.
  */
 export function conicStandardParallel(phiOrigin: number): number {
-  const normalized = normalizeNumericParam('phiOrigin', phiOrigin);
+  const normalized = finiteLatitude(phiOrigin);
   const sign = normalized < 0 ? -1 : 1;
   return sign * Math.min(Math.abs(normalized), CONE_MAX_PARALLEL);
 }
@@ -51,9 +55,7 @@ export function conicStandardParallel(phiOrigin: number): number {
  * to the matching secant cylinder below this threshold.
  */
 export function isConicCylinderLimit(phiOrigin: number): boolean {
-  return (
-    Math.abs(normalizeNumericParam('phiOrigin', phiOrigin)) < CONE_MIN_PARALLEL
-  );
+  return Math.abs(finiteLatitude(phiOrigin)) < CONE_MIN_PARALLEL;
 }
 
 /**
@@ -99,7 +101,7 @@ export function referenceLatitude(
   phiOrigin: number,
 ): number {
   if (family === 'azimuthal') {
-    return normalizeNumericParam('phiOrigin', phiOrigin);
+    return normalizePhiOrigin('azimuthal', phiOrigin);
   }
   if (family === 'conic' && !isConicCylinderLimit(phiOrigin)) {
     return conicStandardParallel(phiOrigin);

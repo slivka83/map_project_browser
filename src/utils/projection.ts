@@ -182,7 +182,15 @@ export function createProjectionModel(
         distortion === 'conformal'
           ? MAP_SCALE * STEREOGRAPHIC_SCALE_FACTOR
           : MAP_SCALE,
-      );
+      )
+      // d3's azimuthal projections carry their own default clip angle (142° for
+      // the stereographic, ~180° for the other two), so the drawn 2D paths would
+      // cover a different region than the cap the map is fitted to. Pin the clip
+      // to that cap: the 2D paths, the fitted region, the 3D figure and the
+      // distortion metric then all describe the same 100° cap. Direct
+      // `projection([lon, lat])` calls are never clipped, so the metric's samples
+      // and the 3D mapping are unaffected.
+      .clipAngle(AZIMUTHAL_FIT_CAP_DEG);
   } else if (family === 'conic' && !isConicCylinderLimit(phiOrigin)) {
     if (distortion === 'conformal') projection = d3Geo.geoConicConformal();
     else if (distortion === 'equalArea') projection = d3Geo.geoConicEqualArea();
@@ -199,6 +207,12 @@ export function createProjectionModel(
     // conic projection is too close to its infinite-apex limit.
     projection = makeCylindricalProjection(distortion, phiOrigin);
     projection.rotate([-lambda0, 0]);
+  }
+
+  if (family !== 'azimuthal') {
+    // Normal-aspect families are cut at the rotated antimeridian (λ₀ + 180°).
+    // That is d3's default; stating it keeps the seam the metric skips explicit.
+    projection.preclip(d3Geo.geoClipAntimeridian);
   }
 
   projection.center([0, 0]).translate([VIEW_CENTER_X, VIEW_CENTER_Y]);
@@ -291,16 +305,21 @@ export function angularDistanceDeg(
 }
 
 /**
- * Whether a sample belongs to the region the map is fitted to. Uses the exact
- * band/cap formulas rather than the polygonal approximation, so boundary rows
- * (where distortion is largest) are included in the metric.
+ * Whether a sample belongs to the region the map is fitted to, for parameters
+ * that are **already normalized**. Uses the exact band/cap formulas rather than
+ * the polygonal approximation, so boundary rows (where distortion is largest)
+ * are included in the metric.
+ *
+ * The distortion metric calls this tens of thousands of times per
+ * recomputation, so it must not re-normalize on every sample; every other
+ * caller should use `isInsideFitTarget`.
  */
-export function isInsideFitTarget(
-  params: ProjectionParams,
+export function isInsideNormalizedFitTarget(
+  normalized: ProjectionParams,
   lon: number,
   lat: number,
 ): boolean {
-  const { family, lambda0, phiOrigin } = normalizeProjectionParams(params);
+  const { family, lambda0, phiOrigin } = normalized;
   if (family === 'azimuthal') {
     return (
       angularDistanceDeg(lon, lat, lambda0, phiOrigin) <=
@@ -312,6 +331,19 @@ export function isInsideFitTarget(
   return (
     lat >= band.minLat - DEG_EPSILON && lat <= band.maxLat + DEG_EPSILON
   );
+}
+
+/**
+ * Whether a sample belongs to the region the map is fitted to. Inputs are
+ * normalized first, so a direct caller cannot inject NaN or an out-of-range
+ * angle and get a wrong answer.
+ */
+export function isInsideFitTarget(
+  params: ProjectionParams,
+  lon: number,
+  lat: number,
+): boolean {
+  return isInsideNormalizedFitTarget(normalizeProjectionParams(params), lon, lat);
 }
 
 /**
