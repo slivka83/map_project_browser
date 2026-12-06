@@ -5,10 +5,11 @@ import {
   hasDrawableFeatures,
   hasGeoLand,
   loadAllGeoData,
+  selectFeaturesInLatitudeBand,
   selectGlobeLand,
   selectMapLayers,
 } from './geoData';
-import type { Feature, FeatureCollection } from 'geojson';
+import type { Feature, FeatureCollection, Geometry } from 'geojson';
 
 const topology = {
   type: 'Topology',
@@ -162,6 +163,35 @@ describe('geoData', () => {
         }),
       ),
     ).toBe(true);
+
+    // A ring of the right length but with non-finite coordinates would produce
+    // NaN path data, so it is not drawable.
+    expect(
+      hasDrawableFeatures(
+        collectionWith({
+          type: 'Polygon',
+          coordinates: [
+            [
+              [0, 0],
+              [1, 0],
+              [Number.NaN, 1],
+              [0, 0],
+            ],
+          ],
+        }),
+      ),
+    ).toBe(false);
+    expect(
+      hasDrawableFeatures(
+        collectionWith({
+          type: 'LineString',
+          coordinates: [
+            [0, 0],
+            [1, null as unknown as number],
+          ],
+        }),
+      ),
+    ).toBe(false);
   });
 
   it('rejects malformed geometry structures without throwing', () => {
@@ -329,5 +359,136 @@ describe('geoData', () => {
       land: lightweightLand,
       borders: detailedBorders,
     });
+  });
+});
+
+describe('selectFeaturesInLatitudeBand', () => {
+  const feature = (geometry: Geometry | null): Feature => ({
+    type: 'Feature',
+    properties: {},
+    geometry,
+  });
+  const collection = (...features: Feature[]): FeatureCollection => ({
+    type: 'FeatureCollection',
+    features,
+  });
+  const ring = (lat: number): number[][] => [
+    [0, lat],
+    [1, lat],
+    [1, lat + 1],
+    [0, lat],
+  ];
+
+  it('keeps the collection identity when nothing is dropped', () => {
+    const source = collection(
+      feature({ type: 'Polygon', coordinates: [ring(10)] }),
+    );
+    expect(selectFeaturesInLatitudeBand(source, -90, 90)).toBe(source);
+    expect(selectFeaturesInLatitudeBand(source, 0, 20)).toBe(source);
+  });
+
+  it('drops polygons that cannot reach the band', () => {
+    const inside = feature({ type: 'Polygon', coordinates: [ring(10)] });
+    const outside = feature({ type: 'Polygon', coordinates: [ring(-60)] });
+    const result = selectFeaturesInLatitudeBand(
+      collection(inside, outside),
+      0,
+      85,
+    );
+    expect(result).not.toBe(collection(inside, outside));
+    expect(result.features).toHaveLength(1);
+    expect(result.features[0].geometry).toBe(inside.geometry);
+  });
+
+  it('keeps a ring that only spans the band with an edge', () => {
+    // No vertex lies inside [40, 45], but the ring spans 10…60.
+    const source = collection(
+      feature({
+        type: 'Polygon',
+        coordinates: [
+          [
+            [0, 10],
+            [1, 60],
+            [2, 10],
+            [0, 10],
+          ],
+        ],
+      }),
+    );
+    expect(selectFeaturesInLatitudeBand(source, 40, 45).features).toHaveLength(1);
+  });
+
+  it('filters the polygons of a MultiPolygon', () => {
+    const source = collection(
+      feature({
+        type: 'MultiPolygon',
+        coordinates: [[ring(10)], [ring(-60)]],
+      }),
+    );
+    const result = selectFeaturesInLatitudeBand(source, 0, 85);
+    expect(result.features).toHaveLength(1);
+    const geometry = result.features[0].geometry;
+    expect(geometry?.type).toBe('MultiPolygon');
+    if (geometry?.type !== 'MultiPolygon') return;
+    expect(geometry.coordinates).toHaveLength(1);
+  });
+
+  it('drops a feature whose geometry is entirely outside', () => {
+    const source = collection(
+      feature({ type: 'LineString', coordinates: [[0, -60], [1, -61]] }),
+    );
+    expect(selectFeaturesInLatitudeBand(source, 0, 85).features).toHaveLength(0);
+  });
+
+  it('filters lines and nested geometry collections', () => {
+    const lines = collection(
+      feature({
+        type: 'MultiLineString',
+        coordinates: [
+          [[0, 10], [1, 11]],
+          [[0, -60], [1, -61]],
+        ],
+      }),
+    );
+    const filteredLines = selectFeaturesInLatitudeBand(lines, 0, 85);
+    const lineGeometry = filteredLines.features[0].geometry;
+    expect(lineGeometry?.type).toBe('MultiLineString');
+    if (lineGeometry?.type === 'MultiLineString') {
+      expect(lineGeometry.coordinates).toHaveLength(1);
+    }
+
+    const nested = collection(
+      feature({
+        type: 'GeometryCollection',
+        geometries: [
+          { type: 'Polygon', coordinates: [ring(10)] },
+          { type: 'Polygon', coordinates: [ring(-60)] },
+        ],
+      }),
+    );
+    const filteredNested = selectFeaturesInLatitudeBand(nested, 0, 85);
+    const nestedGeometry = filteredNested.features[0].geometry;
+    expect(nestedGeometry?.type).toBe('GeometryCollection');
+    if (nestedGeometry?.type === 'GeometryCollection') {
+      expect(nestedGeometry.geometries).toHaveLength(1);
+    }
+  });
+
+  it('leaves points and null geometries alone', () => {
+    const points = collection(feature({ type: 'Point', coordinates: [0, -60] }));
+    expect(selectFeaturesInLatitudeBand(points, 0, 85)).toBe(points);
+
+    // A null geometry has nothing to restrict, so the collection is untouched
+    // (such features are already filtered out when the layer is loaded).
+    const empty = collection(feature(null));
+    expect(selectFeaturesInLatitudeBand(empty, 0, 85)).toBe(empty);
+  });
+
+  it('returns the source for an invalid band', () => {
+    const source = collection(
+      feature({ type: 'Polygon', coordinates: [ring(10)] }),
+    );
+    expect(selectFeaturesInLatitudeBand(source, Number.NaN, 85)).toBe(source);
+    expect(selectFeaturesInLatitudeBand(source, 40, 10)).toBe(source);
   });
 });

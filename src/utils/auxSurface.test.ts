@@ -14,12 +14,14 @@ import {
 import { DEFAULT_DISTORTION } from '../domain/projection';
 import type { DistortionModel } from '../domain/projection';
 import {
-  azimuthalPlaneRadiusFactor,
   computeAuxGraticule,
   computeAuxSphereIntersections,
-  computeAuxSurfaceParams,
 } from './auxSurface';
-import { createSurfaceMapping } from './auxProjection';
+import {
+  azimuthalPlaneRadiusFactor,
+  computeAuxSurfaceParams,
+  createSurfaceMapping,
+} from './auxProjection';
 import type { AuxSurfaceParams } from './auxProjection';
 import { fitLatitudeBand, getD3Projection } from './projection';
 import type { LatitudeBand } from './projection';

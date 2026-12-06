@@ -30,13 +30,22 @@ function round(value: number): number {
  * A MultiLineString with meridians at `lambda0 + 10°k` and parallels every
  * 10°. The set of lines is a geographic graticule: meridians run from pole to
  * pole and parallels are full circles.
+ *
+ * `meridianLatLimit` bounds the meridians in latitude. The band families keep
+ * the default 85° (the fitted band, and the Mercator/conic-conformal
+ * singularity at the pole); an azimuthal map passes 90°, because a polar map is
+ * centred on the pole and a 5° hole there would be visible.
  */
 export function buildGraticule(
   lambda0: number,
   stepDeg = DEFAULT_STEP_DEG,
+  meridianLatLimit = MERIDIAN_LAT_LIMIT,
 ): MultiLineString {
   const step = positiveStep(stepDeg);
   const center = Number.isFinite(lambda0) ? lambda0 : 0;
+  const latLimit = Number.isFinite(meridianLatLimit)
+    ? Math.min(90, Math.max(0, meridianLatLimit))
+    : MERIDIAN_LAT_LIMIT;
 
   const offsets: number[] = [];
   for (let offset = -180; offset < 180 - EPSILON; offset += step) {
@@ -56,8 +65,8 @@ export function buildGraticule(
   for (const offset of offsets) {
     const line: Position[] = [];
     for (
-      let lat = -MERIDIAN_LAT_LIMIT;
-      lat <= MERIDIAN_LAT_LIMIT + EPSILON;
+      let lat = -latLimit;
+      lat <= latLimit + EPSILON;
       lat += SAMPLE_STEP_DEG
     ) {
       line.push([round(center + offset), round(lat)]);

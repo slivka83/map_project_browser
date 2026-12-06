@@ -31,9 +31,6 @@ import {
   type Vec3,
 } from './sphereGeometry';
 
-export { azimuthalPlaneRadiusFactor, computeAuxSurfaceParams } from './auxProjection';
-export type { AuxSurfaceParams } from './auxProjection';
-
 const GRATICULE_MERIDIAN_STEP_DEG = 30;
 // Match the 2D graticule's 10° parallel spacing (`utils/graticule.ts`), so the
 // regular 3D parallels are a subset of the map's grid; only the fitted-band
@@ -98,7 +95,16 @@ function buildMeridianOffsets(step: number): number[] {
 }
 
 function pushPolyline(target: Vec3[][], points: Vec3[]): void {
-  if (points.length >= 2) target.push(points);
+  if (points.length < 2) return;
+  // A parallel through a pole collapses to a single point (every sample of it
+  // is the same world position). Emitting it would only add a degenerate Line
+  // object, so require at least two distinct points.
+  const [x0, y0, z0] = points[0];
+  const distinct = points.some(
+    ([x, y, z]) =>
+      Math.abs(x - x0) > 1e-9 || Math.abs(y - y0) > 1e-9 || Math.abs(z - z0) > 1e-9,
+  );
+  if (distinct) target.push(points);
 }
 
 /**

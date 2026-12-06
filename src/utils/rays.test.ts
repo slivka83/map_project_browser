@@ -9,7 +9,7 @@ import {
   degToRad,
   radToDeg,
 } from '../constants/geometry';
-import { computeAuxSurfaceParams } from './auxSurface';
+import { computeAuxSurfaceParams } from './auxProjection';
 import {
   fitLatitudeBand,
   getD3Projection,

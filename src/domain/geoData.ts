@@ -50,12 +50,22 @@ export const GEO_DATA_ERROR = 'Не удалось загрузить геода
 
 type FetchLike = typeof fetch;
 
+function isFinitePosition(point: unknown): boolean {
+  return (
+    Array.isArray(point) &&
+    typeof point[0] === 'number' &&
+    typeof point[1] === 'number' &&
+    Number.isFinite(point[0]) &&
+    Number.isFinite(point[1])
+  );
+}
+
 function isDrawableRing(ring: unknown): boolean {
-  return Array.isArray(ring) && ring.length >= 4;
+  return Array.isArray(ring) && ring.length >= 4 && ring.every(isFinitePosition);
 }
 
 function isDrawableLine(line: unknown): boolean {
-  return Array.isArray(line) && line.length >= 2;
+  return Array.isArray(line) && line.length >= 2 && line.every(isFinitePosition);
 }
 
 /**
@@ -64,7 +74,9 @@ function isDrawableLine(line: unknown): boolean {
  * or the 3D globe, even though the TopoJSON parser returns it successfully.
  *
  * The guards are intentionally structural rather than trust-based: a malformed
- * payload must not crash the loader, it must simply be rejected.
+ * payload must not crash the loader, it must simply be rejected. Coordinates
+ * are checked for finiteness too — a ring of `null`s has the right length but
+ * would produce `NaN` path data.
  */
 export function hasDrawableGeometry(geometry: Geometry | null): boolean {
   if (!geometry || typeof geometry !== 'object') return false;
@@ -245,4 +257,126 @@ export function selectMapLayers(
     land: firstDrawable(primary?.land, fallback?.land),
     borders: firstDrawable(primary?.countries, fallback?.countries),
   };
+}
+
+/** Latitude interval covered by a ring/line, or null without finite points. */
+function latitudeInterval(positions: unknown): [number, number] | null {
+  if (!Array.isArray(positions)) return null;
+  let min = Number.POSITIVE_INFINITY;
+  let max = Number.NEGATIVE_INFINITY;
+  for (const point of positions) {
+    if (!isFinitePosition(point)) continue;
+    const lat = point[1];
+    if (lat < min) min = lat;
+    if (lat > max) max = lat;
+  }
+  return min <= max ? [min, max] : null;
+}
+
+/** True when a ring/line reaches into the latitude band `[minLat, maxLat]`. */
+function partIntersectsBand(
+  part: unknown,
+  minLat: number,
+  maxLat: number,
+): boolean {
+  const interval = latitudeInterval(part);
+  return interval !== null && interval[1] >= minLat && interval[0] <= maxLat;
+}
+
+/**
+ * Drop the rings/lines of a geometry that cannot reach the latitude band.
+ * Returns the same geometry object when nothing is dropped, `null` when
+ * nothing is left.
+ */
+function restrictGeometry(
+  geometry: Geometry | null,
+  minLat: number,
+  maxLat: number,
+): Geometry | null {
+  if (!geometry || typeof geometry !== 'object') return null;
+
+  switch (geometry.type) {
+    case 'Polygon':
+      return geometry.coordinates.some((ring) =>
+        partIntersectsBand(ring, minLat, maxLat),
+      )
+        ? geometry
+        : null;
+    case 'MultiPolygon': {
+      const polygons = geometry.coordinates.filter(
+        (polygon) =>
+          Array.isArray(polygon) &&
+          polygon.some((ring) => partIntersectsBand(ring, minLat, maxLat)),
+      );
+      if (polygons.length === geometry.coordinates.length) return geometry;
+      return polygons.length > 0
+        ? { ...geometry, coordinates: polygons }
+        : null;
+    }
+    case 'LineString':
+      return partIntersectsBand(geometry.coordinates, minLat, maxLat)
+        ? geometry
+        : null;
+    case 'MultiLineString': {
+      const lines = geometry.coordinates.filter((line) =>
+        partIntersectsBand(line, minLat, maxLat),
+      );
+      if (lines.length === geometry.coordinates.length) return geometry;
+      return lines.length > 0 ? { ...geometry, coordinates: lines } : null;
+    }
+    case 'GeometryCollection': {
+      const children = geometry.geometries
+        .map((child) => restrictGeometry(child, minLat, maxLat))
+        .filter((child): child is Geometry => child !== null);
+      if (children.length === geometry.geometries.length) return geometry;
+      return children.length > 0
+        ? { ...geometry, geometries: children }
+        : null;
+    }
+    default:
+      // Points carry no line work for the map; leave them untouched.
+      return geometry;
+  }
+}
+
+/**
+ * Keep only the parts of a layer that can reach the latitude band
+ * `[minLat, maxLat]`.
+ *
+ * The 2D map is clipped to the region it is fitted to, so a ring that lies
+ * completely outside that region can never be visible. Dropping it before the
+ * projection avoids the pathological cases: a polygon around the far pole of a
+ * conformal cone projects to hundreds of millions of pixels and makes d3
+ * subdivide the arc to the pole tens of thousands of times.
+ *
+ * The original collection is returned unchanged when nothing is dropped, so
+ * memoized consumers keep their identity.
+ */
+export function selectFeaturesInLatitudeBand(
+  collection: FeatureCollection,
+  minLat: number,
+  maxLat: number,
+): FeatureCollection {
+  if (
+    !Number.isFinite(minLat) ||
+    !Number.isFinite(maxLat) ||
+    minLat > maxLat
+  ) {
+    return collection;
+  }
+
+  let changed = false;
+  const features: Feature[] = [];
+  for (const item of collection.features) {
+    const geometry = item?.geometry ?? null;
+    const restricted = restrictGeometry(geometry, minLat, maxLat);
+    if (restricted === geometry) {
+      features.push(item);
+      continue;
+    }
+    changed = true;
+    if (restricted) features.push({ ...item, geometry: restricted });
+  }
+
+  return changed ? { type: 'FeatureCollection', features } : collection;
 }

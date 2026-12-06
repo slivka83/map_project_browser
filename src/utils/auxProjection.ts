@@ -220,6 +220,8 @@ function buildSurface(
       sphereRadius,
       drop,
     );
+    // `computeCone` only returns null in the cylinder limit, which
+    // `coneParallel !== null` already excludes; the branch narrows its type.
     if (cone) {
       return {
         kind: 'cone',
@@ -278,8 +280,9 @@ export interface SurfaceMapping {
   project: (lon: number, lat: number) => Point | null;
   /**
    * Map a geographic point onto the auxiliary surface in world coordinates.
-   * Returns null outside the fitted region (the map's visible area), so the
-   * wireframe, the rays and the 2D map describe exactly the same region.
+   * Returns null outside the fitted region. The 2D map is clipped to that same
+   * region, so the wireframe, the rays and the 2D map describe exactly the same
+   * area.
    */
   toWorld: (lon: number, lat: number) => Vec3 | null;
 }

@@ -283,11 +283,12 @@ export function computeCone(
     nonNegative(mapDrop) *
       Math.cos(standardParallelRad) *
       AUX_SIZE_MARGIN;
-  // `heightFromMap` is bounded by construction (`mapDrop` comes from a finite
-  // fitted band), so the cone grows to hold the whole map and this cap never
-  // truncates it for any real parameters — see the "never presses a map point
-  // onto the rim" grid test. It only guards against a pathological caller
-  // reach.
+  // `heightFromMap` never reaches this cap for real parameters (`mapDrop` comes
+  // from a finite fitted band — see the "never presses a map point onto the
+  // rim" grid test), so the map is never truncated. The fixed base
+  // `heightFromBase` does exceed it from |φ₀| ≈ 60° upwards: there the cone ends
+  // at the 2.6·R radius cap instead of at −0.35·R, which is still well beyond
+  // the map's far edge (at φ₀ = 85° the map needs 1.66·R, the cap gives 2.6·R).
   const maxHeight = (CONE_MAX_RADIUS_FACTOR * sphereRadius) / tan;
   const height = Math.min(
     Math.max(heightFromBase, heightFromMap),
