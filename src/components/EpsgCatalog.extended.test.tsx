@@ -25,18 +25,18 @@ describe('EpsgCatalog extended', () => {
   it('filters by units', () => {
     setup();
     fireEvent.click(screen.getByRole('button', { name: 'Единицы' }));
-    fireEvent.click(screen.getByRole('button', { name: 'м' }));
+    fireEvent.click(screen.getByRole('option', { name: 'м' }));
     expect(screen.queryByText('Ничего не найдено')).toBeNull();
   });
 
   it('clears a filter by selecting all', () => {
     setup();
     fireEvent.click(screen.getByRole('button', { name: 'Метод' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Mercator' }));
+    fireEvent.click(screen.getByRole('option', { name: 'Mercator' }));
     expect(screen.queryByText('EPSG:5070')).toBeNull();
 
     fireEvent.click(screen.getByRole('button', { name: 'Метод' }));
-    fireEvent.click(screen.getAllByRole('button', { name: 'Все' })[0]);
+    fireEvent.click(screen.getByRole('option', { name: 'Все' }));
     expect(screen.getByText('EPSG:5070')).toBeTruthy();
   });
 
@@ -75,8 +75,9 @@ describe('EpsgCatalog extended', () => {
   it('traps focus with Tab navigation', () => {
     setup();
     const first = screen.getByRole('button', { name: 'Закрыть' });
-    const rows = screen.getAllByRole('button');
+    const rows = screen.getAllByRole('row');
     const last = rows[rows.length - 1];
+    expect(last.getAttribute('tabindex')).toBe('0');
     fireEvent.keyDown(last, { key: 'Tab' });
     expect(document.activeElement).not.toBeNull();
     fireEvent.keyDown(first, { key: 'Tab', shiftKey: true });

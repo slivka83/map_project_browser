@@ -218,7 +218,10 @@ export default function EpsgCatalog({ onClose, applyPreset }: Props) {
         </p>
 
         <div className="min-h-0 flex-1 overflow-auto">
-          <table className="w-full table-fixed border-collapse text-sm">
+          <table
+            role="grid"
+            className="w-full table-fixed border-collapse text-sm"
+          >
             <colgroup>
               {COLUMNS.map((column) => (
                 <col key={column.key} className={column.className} />
@@ -285,9 +288,10 @@ export default function EpsgCatalog({ onClose, applyPreset }: Props) {
             </thead>
             <tbody>
               {rows.map((entry) => (
+                // A focusable row of a grid, not a button: the table semantics
+                // (row / gridcell) survive, and Enter/Space activate the row.
                 <tr
                   key={entry.code}
-                  role="button"
                   tabIndex={0}
                   aria-label={`Выбрать ${entry.code}`}
                   onClick={() => apply(entry)}

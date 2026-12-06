@@ -43,7 +43,7 @@ describe('ControlPanel', () => {
 
   it('updates the immersion scale and shows two decimals', () => {
     render(<ControlPanel />);
-    fireEvent.change(screen.getByRole('slider', { name: 'Масштаб фигуры' }), {
+    fireEvent.change(screen.getByRole('slider', { name: 'Погружение фигуры' }), {
       target: { value: '1.05' },
     });
     expect(useAppStore.getState().scaleFactor).toBe(1.05);
@@ -98,7 +98,7 @@ describe('ControlPanel', () => {
   it('changes the distortion through the custom dropdown', () => {
     render(<ControlPanel />);
     fireEvent.click(screen.getByRole('button', { name: 'Равноугольная' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Равновеликая' }));
+    fireEvent.click(screen.getByRole('option', { name: 'Равновеликая' }));
     expect(useAppStore.getState().distortion).toBe('equalArea');
     expect(useAppStore.getState().family).toBe('cylindrical');
   });
@@ -125,6 +125,14 @@ describe('ControlPanel', () => {
     fireEvent.keyDown(group, { key: 'ArrowRight' });
     expect(useAppStore.getState().family).toBe('cylindrical');
     fireEvent.keyDown(group, { key: 'ArrowLeft' });
+    expect(useAppStore.getState().family).toBe('azimuthal');
+    // Up/Down behave like Left/Right in a horizontal radio group.
+    fireEvent.keyDown(group, { key: 'ArrowDown' });
+    expect(useAppStore.getState().family).toBe('cylindrical');
+    fireEvent.keyDown(group, { key: 'ArrowUp' });
+    expect(useAppStore.getState().family).toBe('azimuthal');
+    // Any other key is left to the browser.
+    fireEvent.keyDown(group, { key: 'Home' });
     expect(useAppStore.getState().family).toBe('azimuthal');
   });
 });

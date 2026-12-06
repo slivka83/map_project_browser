@@ -129,6 +129,10 @@ export const useAppStore = create<AppState>((set, get) => ({
       try {
         ({ data } = await loadAllGeoData());
       } catch (error) {
+        // `loadAllGeoData` already isolates a failing file and never rejects in
+        // practice. This is the safety net for an unexpected rejection: without
+        // it the status would stay `loading` forever and the UI would hang on
+        // «Загрузка карты…» instead of offering a retry.
         console.error('loadGeoData: unexpected failure', error);
       }
 

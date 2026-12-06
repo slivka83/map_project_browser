@@ -7,6 +7,7 @@ import { collectGeoLines } from '../utils/geoLines';
 import {
   greatCircleArc,
   lonLatToVec3,
+  polylineSegments,
   type Vec3,
 } from '../utils/sphereGeometry';
 import type { FeatureCollection } from 'geojson';
@@ -27,7 +28,7 @@ function GlobeShell() {
 }
 
 function Graticule() {
-  const lines = useMemo<Vec3[][]>(() => {
+  const segments = useMemo<Vec3[]>(() => {
     const raw: Vec3[][] = [];
     // -180 and +180 are the same meridian; stop before the duplicate.
     for (let lon = -180; lon < 180; lon += 30) {
@@ -47,7 +48,7 @@ function Graticule() {
 
     // Subdivide every straight chord into a great-circle arc so the graticule
     // lies exactly on the sphere surface, matching the coastline handling.
-    const result: Vec3[][] = [];
+    const lines: Vec3[][] = [];
     for (const points of raw) {
       const subdivided: Vec3[] = [points[0]];
       for (let i = 1; i < points.length; i++) {
@@ -56,24 +57,21 @@ function Graticule() {
           subdivided.push(arc[j]);
         }
       }
-      result.push(subdivided);
+      lines.push(subdivided);
     }
-    return result;
+    // One segmented line for the whole graticule: same material, one draw call.
+    return polylineSegments(lines);
   }, []);
 
   return (
-    <group>
-      {lines.map((points, index) => (
-        <Line
-          key={index}
-          points={points}
-          color={NEON_BLUE}
-          lineWidth={0.6}
-          transparent
-          opacity={0.28}
-        />
-      ))}
-    </group>
+    <Line
+      segments
+      points={segments}
+      color={NEON_BLUE}
+      lineWidth={0.6}
+      transparent
+      opacity={0.28}
+    />
   );
 }
 

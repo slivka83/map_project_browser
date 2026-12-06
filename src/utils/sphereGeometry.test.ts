@@ -17,6 +17,7 @@ import {
   coneSphereIntersections,
   greatCircleArc,
   lonLatToVec3,
+  polylineSegments,
   type Vec3,
 } from './sphereGeometry';
 import { isConicCylinderLimit } from '../domain/parallels';
@@ -470,6 +471,32 @@ describe('coneRadiusAt / coneSphereIntersections', () => {
           expect(fromApex).toBeLessThanOrEqual(cone.height + 1e-7);
         }
       }
+    }
+  });
+});
+
+describe('polylineSegments', () => {
+  it('emits consecutive start/end pairs for every polyline', () => {
+    const a: Vec3 = [0, 0, 0];
+    const b: Vec3 = [1, 0, 0];
+    const c: Vec3 = [1, 1, 0];
+    const d: Vec3 = [2, 1, 0];
+    expect(polylineSegments([[a, b, c], [d, a]])).toEqual([a, b, b, c, d, a]);
+  });
+
+  it('skips polylines with fewer than two points', () => {
+    expect(polylineSegments([])).toEqual([]);
+    expect(polylineSegments([[]])).toEqual([]);
+    expect(polylineSegments([[[1, 2, 3]]])).toEqual([]);
+  });
+
+  it('keeps the geometry of a closed ring intact', () => {
+    const ring = circlePoints(2, 1, 8);
+    const segments = polylineSegments([ring]);
+    expect(segments).toHaveLength((ring.length - 1) * 2);
+    for (let i = 0; i < segments.length; i += 2) {
+      expect(norm(segments[i])).toBeCloseTo(Math.hypot(2, 1), 9);
+      expect(norm(segments[i + 1])).toBeCloseTo(Math.hypot(2, 1), 9);
     }
   });
 });

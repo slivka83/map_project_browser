@@ -28,7 +28,7 @@ describe('ControlPanel extended', () => {
       (screen.getByRole('slider', { name: 'Широта начала отсчёта' }) as HTMLInputElement).value,
     ).toBe('-33');
     expect(
-      (screen.getByRole('slider', { name: 'Масштаб фигуры' }) as HTMLInputElement).value,
+      (screen.getByRole('slider', { name: 'Погружение фигуры' }) as HTMLInputElement).value,
     ).toBe('1.07');
   });
 
@@ -79,7 +79,7 @@ describe('ControlPanel extended', () => {
   it('limits the scale slider step to 0.01', () => {
     render(<ControlPanel />);
     const slider = screen.getByRole('slider', {
-      name: 'Масштаб фигуры',
+      name: 'Погружение фигуры',
     }) as HTMLInputElement;
     expect(slider.step).toBe('0.01');
   });
@@ -91,10 +91,12 @@ describe('ControlPanel extended', () => {
   });
 
   it('offers all three distortion options', () => {
+    useAppStore.setState({ distortion: 'equalArea' });
     render(<ControlPanel />);
-    fireEvent.click(screen.getByRole('button', { name: 'Равноугольная' }));
-    const buttons = screen.getAllByRole('button');
-    const labels = buttons.map((button) => button.textContent);
+    fireEvent.click(screen.getByRole('button', { name: 'Равновеликая' }));
+    const labels = screen
+      .getAllByRole('option')
+      .map((option) => option.textContent);
     for (const option of DISTORTION_OPTIONS) {
       expect(labels).toContain(option.label);
     }
@@ -179,8 +181,21 @@ describe('ControlPanel extended', () => {
 
   it('shows the helper tooltip text on the scale slider wrapper', () => {
     render(<ControlPanel />);
-    const slider = screen.getByRole('slider', { name: 'Масштаб фигуры' });
+    const slider = screen.getByRole('slider', { name: 'Погружение фигуры' });
     const wrapper = slider.parentElement?.parentElement;
     expect(wrapper?.getAttribute('title')).toBeTruthy();
+  });
+
+  it('describes the immersion per family in the scale tooltip', () => {
+    render(<ControlPanel />);
+    const slider = screen.getByRole('slider', { name: 'Погружение фигуры' });
+    const wrapper = slider.parentElement?.parentElement;
+    expect(wrapper?.getAttribute('title')).toContain('радиус цилиндра');
+
+    fireEvent.click(screen.getByRole('radio', { name: 'Коническая' }));
+    expect(wrapper?.getAttribute('title')).toContain('вдоль оси');
+
+    fireEvent.click(screen.getByRole('radio', { name: 'Азимутальная' }));
+    expect(wrapper?.getAttribute('title')).toContain('по нормали');
   });
 });

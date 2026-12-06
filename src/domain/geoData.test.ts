@@ -363,11 +363,10 @@ describe('geoData', () => {
 });
 
 describe('selectFeaturesInLatitudeBand', () => {
-  const feature = (geometry: Geometry | null): Feature => ({
-    type: 'Feature',
-    properties: {},
-    geometry,
-  });
+  const feature = (geometry: Geometry | null): Feature =>
+    // The loader never yields a null geometry, but the filter must stay
+    // defensive about one.
+    ({ type: 'Feature', properties: {}, geometry }) as unknown as Feature;
   const collection = (...features: Feature[]): FeatureCollection => ({
     type: 'FeatureCollection',
     features,

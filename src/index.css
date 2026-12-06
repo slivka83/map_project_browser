@@ -6,6 +6,7 @@
   --color-neon-blue: #00e5ff;
   --color-neon-orange: #ff6a00;
   --color-neon-blue-soft: rgba(0, 229, 255, 0.5);
+  --color-body-text: #d1d5db;
 }
 
 html,
@@ -22,7 +23,9 @@ body {
 
 body {
   background-color: var(--color-space-bg);
-  color: var(--color-neon-blue);
+  /* Neutral default text colour (design tokens: body text `text-gray-300`);
+     neon accents are applied explicitly by the components that want them. */
+  color: var(--color-body-text);
   font-family: system-ui, Avenir, Helvetica, Arial, sans-serif;
   -webkit-font-smoothing: antialiased;
 }

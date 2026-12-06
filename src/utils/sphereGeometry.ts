@@ -164,6 +164,22 @@ export function circlePoints(
   return points;
 }
 
+/**
+ * Flatten polylines into the `[start, end, start, end, …]` pairs a segmented
+ * line (`LineSegments2`) expects. A whole wireframe drawn that way is one
+ * object and one draw call instead of one per polyline; polylines with fewer
+ * than two points contribute nothing.
+ */
+export function polylineSegments(polylines: Vec3[][]): Vec3[] {
+  const segments: Vec3[] = [];
+  for (const line of polylines) {
+    for (let index = 1; index < line.length; index++) {
+      segments.push(line[index - 1], line[index]);
+    }
+  }
+  return segments;
+}
+
 // ---------------------------------------------------------------------------
 // Cylinder
 // ---------------------------------------------------------------------------

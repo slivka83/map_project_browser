@@ -2,10 +2,10 @@ import { useEffect, useMemo, useRef } from 'react';
 import { Canvas, useThree } from '@react-three/fiber';
 import { OrbitControls } from '@react-three/drei';
 import { useGlobeLand, useProjectionParams } from '../store/selectors';
-import { RADIUS, clamp, degToRad } from '../constants/geometry';
-import type { ProjectionParams } from '../domain/projection';
 import { createSceneGeometry } from '../utils/sceneGeometry';
+import { figureExtent, framingDistance } from '../utils/figureFraming';
 import type { AuxSurfaceParams } from '../utils/auxProjection';
+import type { ProjectionParams } from '../domain/projection';
 import Globe from './Globe';
 import AuxSurface from './AuxSurface';
 import IntersectionRings from './IntersectionRings';
@@ -20,67 +20,80 @@ const CAMERA = {
 const GL = { antialias: true, alpha: true };
 const DPR: [number, number] = [1, 2];
 
-// Framing: the auxiliary surface is derived from the projection, so its size
-// changes with the projection family (a Mercator cylinder is ~2πR tall, a cone
-// can reach several radii). The view is fitted to the figure when the family
-// changes or when the scene mounts, and never while the user is already
-// exploring a slider — the camera must stay still while they compare.
-const FRAME_MARGIN = 1.08;
-const FRAME_MIN_DISTANCE = 20;
-const FRAME_MAX_DISTANCE = 400;
-
-/** Half-extents (world units) of the globe plus the auxiliary figure. */
-function figureExtent(surface: AuxSurfaceParams): {
-  width: number;
-  height: number;
-} {
-  let width = RADIUS;
-  let height = RADIUS;
-
-  if (surface.kind === 'cylinder') {
-    width = Math.max(width, surface.radius);
-    height = Math.max(height, surface.height / 2);
-  } else if (surface.kind === 'cone') {
-    width = Math.max(width, surface.baseRadius);
-    height = Math.max(
-      height,
-      Math.abs(surface.apexY),
-      Math.abs(surface.baseY),
-    );
-  } else {
-    // The plane is tilted with respect to the camera, so bound it by the
-    // diagonal of its square around the plane's centre.
-    const bound = Math.hypot(RADIUS - surface.offset, surface.size / Math.SQRT2);
-    width = Math.max(width, bound);
-    height = Math.max(height, bound);
-  }
-
-  return { width, height };
+// The orbit controls are stored in the R3F state by `makeDefault`; only the two
+// members the framing needs are used here.
+interface OrbitControlsLike {
+  target: { set: (x: number, y: number, z: number) => void };
+  update: () => void;
 }
 
-function FigureFraming({ params, surface }: { params: ProjectionParams; surface: AuxSurfaceParams }) {
+// Framing: the auxiliary surface is derived from the projection, so its size
+// changes with the projection family (a Mercator cylinder is ~2πR tall, a cone
+// can reach several radii). The view is fitted to the figure when the scene
+// mounts, when the family changes and when the canvas is resized, and never
+// while the user is already exploring a slider — the camera must stay still
+// while they compare.
+function FigureFraming({
+  params,
+  surface,
+}: {
+  params: ProjectionParams;
+  surface: AuxSurfaceParams;
+}) {
   const camera = useThree((state) => state.camera);
   const size = useThree((state) => state.size);
-  const framedFamily = useRef<string | null>(null);
+  const controls = useThree(
+    (state) => state.controls,
+  ) as unknown as OrbitControlsLike | null;
+  const framed = useRef<{
+    family: string;
+    width: number;
+    height: number;
+    controls: OrbitControlsLike | null;
+  } | null>(null);
 
   useEffect(() => {
-    if (framedFamily.current === params.family) return;
     if (!(size.width > 0) || !(size.height > 0)) return;
 
-    const { width, height } = figureExtent(surface);
-    const aspect = size.width / size.height;
-    const halfFov = degToRad(CAMERA.fov / 2);
-    const distance = clamp(
-      (FRAME_MARGIN * Math.max(height, width / Math.max(aspect, 1e-3))) /
-        Math.tan(halfFov),
-      FRAME_MIN_DISTANCE,
-      FRAME_MAX_DISTANCE,
+    const previous = framed.current;
+    if (
+      previous &&
+      previous.family === params.family &&
+      previous.width === size.width &&
+      previous.height === size.height &&
+      previous.controls === controls
+    ) {
+      return;
+    }
+
+    const extent = figureExtent(surface);
+    const distance = framingDistance(
+      extent,
+      size.width / size.height,
+      CAMERA.fov,
     );
 
-    camera.position.setLength(distance);
+    // Keep the viewing direction, but pivot on the figure's vertical centre so a
+    // tall asymmetric cone is framed as a whole instead of hanging above the
+    // globe.
+    const direction = camera.position.clone();
+    if (direction.lengthSq() === 0) direction.set(0, 0, 1);
+    direction.normalize();
+    camera.position
+      .set(0, extent.centerY, 0)
+      .addScaledVector(direction, distance);
     camera.updateMatrixWorld();
-    framedFamily.current = params.family;
-  }, [camera, params, surface, size.width, size.height]);
+
+    controls?.target.set(0, extent.centerY, 0);
+    controls?.update();
+
+    framed.current = {
+      family: params.family,
+      width: size.width,
+      height: size.height,
+      controls,
+    };
+  }, [camera, controls, params.family, surface, size.width, size.height]);
 
   return null;
 }
@@ -95,7 +108,13 @@ export default function GlobeScene() {
   const scene = useMemo(() => createSceneGeometry(params), [params]);
 
   return (
-    <Canvas camera={CAMERA} dpr={DPR} gl={GL}>
+    <Canvas
+      camera={CAMERA}
+      dpr={DPR}
+      gl={GL}
+      role="img"
+      aria-label="3D-сцена: глобус и вспомогательная фигура выбранной проекции"
+    >
       <OrbitControls
         makeDefault
         enablePan={false}

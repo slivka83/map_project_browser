@@ -40,4 +40,20 @@ describe('ErrorBoundary', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Повторить' }));
     expect(screen.getByText('restored')).toBeTruthy();
   });
+
+  it('uses a custom fallback message when one is given', () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    render(
+      <ErrorBoundary message="Не удалось отобразить приложение.">
+        <Bomb />
+      </ErrorBoundary>,
+    );
+
+    expect(screen.getByTestId('scene-error').textContent).toContain(
+      'Не удалось отобразить приложение.',
+    );
+    expect(screen.getByTestId('scene-error').textContent).not.toContain(
+      '3D-сцену',
+    );
+  });
 });

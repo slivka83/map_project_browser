@@ -23,18 +23,18 @@ describe('Dropdown', () => {
 
   it('opens on trigger click and lists all options', () => {
     render(<Dropdown value="a" options={OPTIONS} onChange={() => {}} />);
-    expect(screen.queryByRole('button', { name: 'Бета' })).toBeNull();
+    expect(screen.queryByRole('option', { name: 'Бета' })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Альфа' }));
-    expect(screen.getByRole('button', { name: 'Бета' })).toBeTruthy();
+    expect(screen.getByRole('option', { name: 'Бета' })).toBeTruthy();
   });
 
   it('calls onChange with the selected value and closes', () => {
     const onChange = vi.fn();
     render(<Dropdown value="a" options={OPTIONS} onChange={onChange} />);
     fireEvent.click(screen.getByRole('button', { name: 'Альфа' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Бета' }));
+    fireEvent.click(screen.getByRole('option', { name: 'Бета' }));
     expect(onChange).toHaveBeenCalledWith('b');
-    expect(screen.queryByRole('button', { name: 'Бета' })).toBeNull();
+    expect(screen.queryByRole('option', { name: 'Бета' })).toBeNull();
   });
 
   it('exposes the popup as a listbox with selectable options', () => {
@@ -44,6 +44,14 @@ describe('Dropdown', () => {
     expect(options).toHaveLength(2);
     expect(options[0].getAttribute('aria-selected')).toBe('false');
     expect(options[1].getAttribute('aria-selected')).toBe('true');
+  });
+
+  it('puts the option role on the focusable button, not on the wrapper', () => {
+    render(<Dropdown value="a" options={OPTIONS} onChange={() => {}} initialOpen />);
+    const option = screen.getByRole('option', { name: 'Бета' });
+    expect(option.tagName.toLowerCase()).toBe('button');
+    expect(option.parentElement?.tagName.toLowerCase()).toBe('li');
+    expect(option.parentElement?.getAttribute('role')).toBe('presentation');
   });
 
   it('falls back to the first option when value is unknown', () => {
@@ -57,7 +65,7 @@ describe('Dropdown', () => {
       <Dropdown value="" options={OPTIONS} onChange={onChange} allLabel="Все" />,
     );
     fireEvent.click(screen.getByRole('button', { name: 'Все' }));
-    fireEvent.click(screen.getAllByRole('button', { name: 'Все' })[1]);
+    fireEvent.click(screen.getByRole('option', { name: 'Все' }));
     expect(onChange).toHaveBeenCalledWith('');
   });
 
@@ -76,9 +84,9 @@ describe('Dropdown', () => {
       </div>,
     );
     const outside = screen.getByRole('button', { name: 'outside' });
-    const option = screen.getAllByRole('button', { name: 'Альфа' })[1];
+    const option = screen.getByRole('option', { name: 'Альфа' });
     fireEvent.blur(option, { relatedTarget: outside });
-    expect(screen.queryByRole('button', { name: 'Бета' })).toBeNull();
+    expect(screen.queryByRole('option', { name: 'Бета' })).toBeNull();
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
@@ -96,9 +104,9 @@ describe('Dropdown', () => {
         <button type="button">outside</button>
       </div>,
     );
-    expect(screen.getByRole('button', { name: 'Бета' })).toBeTruthy();
+    expect(screen.getByRole('option', { name: 'Бета' })).toBeTruthy();
     fireEvent.mouseDown(screen.getByRole('button', { name: 'outside' }));
-    expect(screen.queryByRole('button', { name: 'Бета' })).toBeNull();
+    expect(screen.queryByRole('option', { name: 'Бета' })).toBeNull();
     expect(onClose).toHaveBeenCalled();
   });
 
@@ -107,19 +115,19 @@ describe('Dropdown', () => {
     const trigger = screen.getByRole('button', { name: 'Альфа' });
 
     fireEvent.keyDown(trigger, { key: 'ArrowDown' });
-    const options = screen.getAllByRole('button', { name: 'Альфа' });
-    expect(options).toHaveLength(2);
-    expect(document.activeElement).toBe(options[1]);
+    expect(document.activeElement).toBe(
+      screen.getByRole('option', { name: 'Альфа' }),
+    );
 
     fireEvent.keyDown(document.activeElement as Element, {
       key: 'ArrowDown',
     });
     expect(document.activeElement).toBe(
-      screen.getByRole('button', { name: 'Бета' }),
+      screen.getByRole('option', { name: 'Бета' }),
     );
 
     fireEvent.keyDown(document.activeElement as Element, { key: 'Escape' });
-    expect(screen.queryByRole('button', { name: 'Бета' })).toBeNull();
+    expect(screen.queryByRole('option', { name: 'Бета' })).toBeNull();
     expect(document.activeElement).toBe(trigger);
   });
 
@@ -127,12 +135,12 @@ describe('Dropdown', () => {
     render(
       <Dropdown value="a" options={OPTIONS} onChange={() => {}} initialOpen />,
     );
-    const beta = screen.getByRole('button', { name: 'Бета' });
+    const beta = screen.getByRole('option', { name: 'Бета' });
 
     fireEvent.keyDown(beta, { key: 'End' });
     expect(document.activeElement).toBe(beta);
 
-    const alpha = screen.getAllByRole('button', { name: 'Альфа' })[1];
+    const alpha = screen.getByRole('option', { name: 'Альфа' });
     fireEvent.keyDown(beta, { key: 'Home' });
     expect(document.activeElement).toBe(alpha);
   });

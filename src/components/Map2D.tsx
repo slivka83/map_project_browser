@@ -1,20 +1,28 @@
-import { useMemo } from 'react';
+import { useDeferredValue, useId, useMemo } from 'react';
 import type { CSSProperties, ReactNode } from 'react';
 import * as d3Geo from 'd3-geo';
 import { useAppStore } from '../store/useAppStore';
 import type { ProjectionParams } from '../domain/projection';
-import { GEO_DATA_ERROR, hasDrawableFeatures, selectMapLayers } from '../domain/geoData';
+import {
+  GEO_DATA_ERROR,
+  hasDrawableFeatures,
+  selectFeaturesInLatitudeBand,
+  selectMapLayers,
+} from '../domain/geoData';
 import { useGeoData, useMapProjectionParams } from '../store/selectors';
 import {
   createProjectionModel,
+  fitLatitudeBand,
   fitProjectionToView,
   makeFitTarget,
+  type LatitudeBand,
 } from '../utils/projection';
 import { computeAreaDistortion } from '../utils/areaDistortion';
 import { formatDistortion } from '../utils/formatDistortion';
 import { buildGraticule } from '../utils/graticule';
 import { computeTissotCircles } from '../utils/tissot';
 import { useElementSize } from '../hooks/useElementSize';
+import { AZIMUTHAL_FIT_CAP_DEG } from '../constants/geometry';
 import {
   BG,
   GRATICULE,
@@ -37,7 +45,13 @@ const containerStyle: CSSProperties = {
 const FALLBACK_WIDTH = 800;
 const FALLBACK_HEIGHT = 600;
 
-export function OverlayButton({
+// The band families are fitted to ±85° (the Mercator / conic-conformal
+// singularity is at the pole); an azimuthal map is centred on its tangent point
+// and may be centred on a pole, so its meridians run pole to pole.
+const BAND_MERIDIAN_LAT_LIMIT = 85;
+const CAP_MERIDIAN_LAT_LIMIT = 90;
+
+function OverlayButton({
   label,
   active,
   onClick,
@@ -132,26 +146,91 @@ export default function Map2D() {
     () => ({ ...mapView, scaleFactor: 1 }),
     [mapView],
   );
+  // Path generation and the distortion metric are the expensive part of a
+  // slider tick (tens of milliseconds with the 50m layer). Deferring them keeps
+  // the control itself responsive: React renders the urgent update first and
+  // catches the map up in an interruptible low-priority render.
+  const deferredParams = useDeferredValue(mapParams);
 
-  const { pathGenerator, graticulePath } = useMemo(() => {
-    const model = createProjectionModel(mapParams);
+  const { pathGenerator, graticulePath, clipPathD } = useMemo(() => {
+    const model = createProjectionModel(deferredParams);
     const projection = model.projection;
-    fitProjectionToView(projection, width, height, makeFitTarget(mapParams));
-    const generator = d3Geo.geoPath().projection(projection);
+    // Bound the generated path data to the viewport. d3 clips the *output*, and
+    // `fitExtent` lifts the clip while it measures, so the fit is unaffected —
+    // but a ring that projects far outside the viewport (the far pole of a
+    // conformal cone is hundreds of millions of pixels away) no longer inflates
+    // the path data.
+    projection.clipExtent([
+      [0, 0],
+      [width, height],
+    ]);
+    const target = makeFitTarget(deferredParams);
+    fitProjectionToView(projection, width, height, target);
+    // One decimal is 0.05 px at worst: invisible, and it keeps the path strings
+    // (and the browser's parsing of them) about a third shorter.
+    const generator = d3Geo.geoPath().projection(projection).digits(1);
     return {
       pathGenerator: generator,
       graticulePath:
-        generator(buildGraticule(mapParams.lambda0)) ?? '',
+        generator(
+          buildGraticule(
+            deferredParams.lambda0,
+            undefined,
+            deferredParams.family === 'azimuthal'
+              ? CAP_MERIDIAN_LAT_LIMIT
+              : BAND_MERIDIAN_LAT_LIMIT,
+          ),
+        ) ?? '',
+      // The region the map is fitted to, in map pixels: the visible area is
+      // exactly this polygon, so the 2D map, the 3D figure and the distortion
+      // metric all describe the same region.
+      clipPathD: generator(target) ?? '',
     };
-  }, [mapParams, width, height]);
+  }, [deferredParams, width, height]);
+
+  // Latitude range of the fitted region: the band, or the cap's latitude span
+  // for an azimuthal map. Rings that cannot reach it are dropped before the
+  // projection (they could never be visible, and a polygon around the far pole
+  // of a conformal cone makes d3 subdivide an arc to infinity).
+  const visibleLatitudes = useMemo<LatitudeBand>(() => {
+    const band = fitLatitudeBand(deferredParams);
+    if (band) return band;
+    return {
+      minLat: Math.max(-90, deferredParams.phiOrigin - AZIMUTHAL_FIT_CAP_DEG),
+      maxLat: Math.min(90, deferredParams.phiOrigin + AZIMUTHAL_FIT_CAP_DEG),
+    };
+  }, [deferredParams]);
+
+  const landSource = useMemo(
+    () =>
+      layers.land
+        ? selectFeaturesInLatitudeBand(
+            layers.land,
+            visibleLatitudes.minLat,
+            visibleLatitudes.maxLat,
+          )
+        : null,
+    [layers.land, visibleLatitudes],
+  );
+  const borderSource = useMemo(
+    () =>
+      layers.borders
+        ? selectFeaturesInLatitudeBand(
+            layers.borders,
+            visibleLatitudes.minLat,
+            visibleLatitudes.maxLat,
+          )
+        : null,
+    [layers.borders, visibleLatitudes],
+  );
 
   // The metric is only meaningful once a map is actually rendered; while the
   // data is loading it is both invisible and needless work. It must use its own
   // raw projection: the fitted map scale is arbitrary, while the nominal area
   // scale is MAP_SCALE².
   const areaDistortion = useMemo(
-    () => (mapAvailable ? computeAreaDistortion(mapParams) : null),
-    [mapAvailable, mapParams],
+    () => (mapAvailable ? computeAreaDistortion(deferredParams) : null),
+    [mapAvailable, deferredParams],
   );
 
   const tissotCircles = useMemo(
@@ -160,18 +239,18 @@ export default function Map2D() {
   );
 
   const landPaths = useMemo(() => {
-    if (!layers.land) return [];
-    return layers.land.features
+    if (!landSource) return [];
+    return landSource.features
       .map((feature) => pathGenerator(feature) ?? '')
       .filter((path) => path.length > 0);
-  }, [layers.land, pathGenerator]);
+  }, [landSource, pathGenerator]);
 
   const borderPaths = useMemo(() => {
-    if (!showBorders || !layers.borders) return [];
-    return layers.borders.features
+    if (!showBorders || !borderSource) return [];
+    return borderSource.features
       .map((feature) => pathGenerator(feature) ?? '')
       .filter((path) => path.length > 0);
-  }, [layers.borders, showBorders, pathGenerator]);
+  }, [borderSource, showBorders, pathGenerator]);
 
   const tissotPaths = useMemo(
     () =>
@@ -180,6 +259,10 @@ export default function Map2D() {
         .filter((path) => path.length > 0),
     [tissotCircles, pathGenerator],
   );
+
+  // `useId` may return characters that are awkward inside `url(#…)`; keep the
+  // clip-path id to plain ASCII.
+  const clipId = `map-clip-${useId().replace(/[^a-zA-Z0-9_-]/g, '')}`;
 
   return (
     <div ref={ref} style={containerStyle}>
@@ -194,42 +277,52 @@ export default function Map2D() {
           data-map="true"
           style={{ display: 'block' }}
         >
-          {landPaths.map((d, index) => (
+          <defs>
+            <clipPath id={clipId}>
+              <path d={clipPathD} />
+            </clipPath>
+          </defs>
+          {/* Everything is clipped to the region the map is fitted to: the 2D
+              map then shows exactly the part of the Earth the 3D figure and the
+              distortion metric describe. */}
+          <g clipPath={`url(#${clipId})`}>
+            {landPaths.map((d, index) => (
+              <path
+                key={`land-${index}`}
+                d={d}
+                fill={BG}
+                stroke={NEON_BLUE}
+                strokeWidth={1}
+              />
+            ))}
+            {/* Graticule above the land fill but below the borders/Tissot, so it
+                stays visible over continents instead of being hidden by the
+                opaque land background. */}
             <path
-              key={`land-${index}`}
-              d={d}
-              fill={BG}
-              stroke={NEON_BLUE}
-              strokeWidth={1}
-            />
-          ))}
-          {/* Graticule above the land fill but below the borders/Tissot, so it
-              stays visible over continents instead of being hidden by the
-              opaque land background. */}
-          <path
-            d={graticulePath}
-            fill="none"
-            stroke={GRATICULE}
-            strokeWidth={0.5}
-          />
-          {borderPaths.map((d, index) => (
-            <path
-              key={`border-${index}`}
-              d={d}
+              d={graticulePath}
               fill="none"
-              stroke={NEON_BLUE_LINE}
-              strokeWidth={0.6}
+              stroke={GRATICULE}
+              strokeWidth={0.5}
             />
-          ))}
-          {tissotPaths.map((d, index) => (
-            <path
-              key={`tissot-${index}`}
-              d={d}
-              fill={NEON_ORANGE_SOFT}
-              stroke={NEON_ORANGE}
-              strokeWidth={0.8}
-            />
-          ))}
+            {borderPaths.map((d, index) => (
+              <path
+                key={`border-${index}`}
+                d={d}
+                fill="none"
+                stroke={NEON_BLUE_LINE}
+                strokeWidth={0.6}
+              />
+            ))}
+            {tissotPaths.map((d, index) => (
+              <path
+                key={`tissot-${index}`}
+                d={d}
+                fill={NEON_ORANGE_SOFT}
+                stroke={NEON_ORANGE}
+                strokeWidth={0.8}
+              />
+            ))}
+          </g>
         </svg>
       )}
 
@@ -267,7 +360,7 @@ export default function Map2D() {
         <div
           data-testid="area-distortion-label"
           className="absolute bottom-2 right-2 z-10 rounded border border-white/10 bg-white/5 px-2 py-1 text-[11px] text-gray-300 backdrop-blur-md"
-          title="Среднее абсолютное искажение площади в видимой области относительно номинального масштаба проекции"
+          title="Среднее абсолютное искажение площади в области, по которой вписана карта, относительно номинального масштаба проекции"
         >
           Искажение площади:{' '}
           <span style={{ color: NEON_YELLOW }}>

@@ -1,6 +1,8 @@
+import { useMemo } from 'react';
 import { Line } from '@react-three/drei';
 import { NEON_ORANGE } from '../constants/designTokens';
 import type { AuxGraticule } from '../utils/auxSurface';
+import { polylineSegments } from '../utils/sphereGeometry';
 
 // Auxiliary (developable) surface, drawn as a fully transparent neon wireframe.
 // The wireframe is the projection's own graticule mapped onto the surface, so
@@ -9,22 +11,26 @@ import type { AuxGraticule } from '../utils/auxSurface';
 // a complete surface of revolution).
 //
 // The graticule arrives already computed from the shared `SceneGeometry`: one
-// mapping for the surface, the rings and the rays.
+// mapping for the surface, the rings and the rays. Every meridian and parallel
+// shares one material, so the whole wireframe is a single segmented line — one
+// object and one draw call instead of thirty-odd.
 export default function AuxSurface({ graticule }: { graticule: AuxGraticule }) {
   const { meridians, parallels } = graticule;
+  const segments = useMemo(
+    () => polylineSegments([...parallels, ...meridians]),
+    [parallels, meridians],
+  );
+
+  if (segments.length === 0) return null;
 
   return (
-    <group>
-      {[...parallels, ...meridians].map((points, index) => (
-        <Line
-          key={index}
-          points={points}
-          color={NEON_ORANGE}
-          lineWidth={0.8}
-          transparent
-          opacity={0.5}
-        />
-      ))}
-    </group>
+    <Line
+      segments
+      points={segments}
+      color={NEON_ORANGE}
+      lineWidth={0.8}
+      transparent
+      opacity={0.5}
+    />
   );
 }

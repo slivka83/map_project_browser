@@ -176,13 +176,16 @@ export default function Dropdown<T extends string = string>({
       {open && (
         <ul id={listboxId} role="listbox" className={menuClass}>
           {items.map((option, index) => (
-            <li key={option.value} role="option" aria-selected={option.value === value}>
+            // The option role lives on the focusable button itself; the `li` is
+            // only a presentational wrapper, so the listbox owns the options.
+            <li key={option.value} role="presentation">
               <button
                 ref={(element) => {
                   itemRefs.current[index] = element;
                 }}
                 type="button"
-                aria-selected={option.value === value ? 'true' : undefined}
+                role="option"
+                aria-selected={option.value === value}
                 onFocus={() => setActiveIndex(index)}
                 onClick={() => {
                   onChange(option.value);

@@ -35,12 +35,16 @@ export default function ControlPanel() {
           aria-label="Семейство проекций"
           className="flex overflow-hidden rounded-md border border-neon-blue/50 bg-panel-bg drop-shadow-[0_0_3px_var(--color-neon-blue-soft)]"
           onKeyDown={(event) => {
-            if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+            const forward =
+              event.key === 'ArrowRight' || event.key === 'ArrowDown';
+            const backward =
+              event.key === 'ArrowLeft' || event.key === 'ArrowUp';
+            if (!forward && !backward) return;
             event.preventDefault();
             const current = FAMILY_OPTIONS.findIndex(
               (option) => option.value === family,
             );
-            const delta = event.key === 'ArrowRight' ? 1 : -1;
+            const delta = forward ? 1 : -1;
             const next =
               (current + delta + FAMILY_OPTIONS.length) % FAMILY_OPTIONS.length;
             setFamily(FAMILY_OPTIONS[next].value);
@@ -115,12 +119,18 @@ export default function ControlPanel() {
         }
       />
       <Slider
-        label="Масштаб фигуры"
+        label="Погружение фигуры"
         value={scaleFactor}
         {...NUMERIC_PARAM_RANGES.scaleFactor}
         onChange={(value) => setParam('scaleFactor', value)}
         format={(value) => value.toFixed(2)}
-        title="Погружение вспомогательной фигуры. Влияет только на 3D-сцену, не на математику 2D-карты."
+        title={
+          family === 'cylindrical'
+            ? 'Погружение вспомогательной фигуры: меняет радиус цилиндра (s < 1 — секущий, s > 1 — отрывается). Влияет только на 3D-сцену, не на математику 2D-карты.'
+            : family === 'conic'
+              ? 'Погружение вспомогательной фигуры: сдвигает конус вдоль оси (s < 1 — входит в сферу, s > 1 — отрывается). Влияет только на 3D-сцену, не на математику 2D-карты.'
+              : 'Погружение вспомогательной фигуры: сдвигает плоскость по нормали (s < 1 — рассекает сферу, s > 1 — отрывается). Влияет только на 3D-сцену, не на математику 2D-карты.'
+        }
       />
 
       {catalogOpen && (

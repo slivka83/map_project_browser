@@ -2,6 +2,8 @@ import { Component, type ErrorInfo, type ReactNode } from 'react';
 
 interface Props {
   children: ReactNode;
+  /** Fallback text. Defaults to the 3D-scene wording. */
+  message?: string;
 }
 
 interface State {
@@ -36,7 +38,7 @@ export default class ErrorBoundary extends Component<Props, State> {
           data-testid="scene-error"
           className="flex h-full flex-col items-center justify-center gap-2 px-4 text-center text-[12px] text-gray-400"
         >
-          <span>Не удалось отобразить 3D-сцену.</span>
+          <span>{this.props.message ?? 'Не удалось отобразить 3D-сцену.'}</span>
           <button
             type="button"
             onClick={this.reset}

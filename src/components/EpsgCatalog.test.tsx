@@ -43,7 +43,7 @@ describe('EpsgCatalog', () => {
 
   it('locks column widths via a five-column colgroup', () => {
     setup();
-    const colgroup = screen.getByRole('table').querySelector('colgroup');
+    const colgroup = screen.getByRole('grid').querySelector('colgroup');
     expect(colgroup).not.toBeNull();
     expect(colgroup?.querySelectorAll('col').length).toBe(5);
   });
@@ -71,7 +71,7 @@ describe('EpsgCatalog', () => {
     setup();
     fireEvent.click(screen.getByRole('button', { name: 'Метод' }));
     expect(screen.getAllByText('Все').length).toBeGreaterThan(0);
-    fireEvent.click(screen.getByRole('button', { name: 'Polar Stereographic' }));
+    fireEvent.click(screen.getByRole('option', { name: 'Polar Stereographic' }));
 
     expect(screen.getByText('EPSG:3031')).toBeTruthy();
     expect(screen.queryByText('EPSG:3857')).toBeNull();
@@ -80,7 +80,7 @@ describe('EpsgCatalog', () => {
   it('filters rows by distortion model', () => {
     setup();
     fireEvent.click(screen.getByRole('button', { name: 'Матмодель' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Равноугольная' }));
+    fireEvent.click(screen.getByRole('option', { name: 'Равноугольная' }));
 
     expect(screen.getByText('EPSG:3395')).toBeTruthy();
     expect(screen.queryByText('EPSG:5070')).toBeNull();
@@ -107,11 +107,12 @@ describe('EpsgCatalog', () => {
     expect(applyPreset).toHaveBeenCalledTimes(1);
   });
 
-  it('exposes each row as an accessible button', () => {
+  it('exposes each row as a focusable grid row', () => {
     setup();
-    const row = screen.getByRole('button', { name: 'Выбрать EPSG:3857' });
+    const row = screen.getByRole('row', { name: 'Выбрать EPSG:3857' });
     expect(row).toBeTruthy();
     expect(row.tagName.toLowerCase()).toBe('tr');
+    expect(row.getAttribute('tabindex')).toBe('0');
   });
 
   it('marks presets with unmodelled parameters as approximations', () => {
