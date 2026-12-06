@@ -10,6 +10,7 @@
 // See also `docs/specification.md` §6 and the cross-module invariants pinned by
 // `utils/invariants.test.ts`.
 
+import { RADIUS, safeWorldRadius } from '../constants/geometry';
 import type { ProjectionParams } from '../domain/projection';
 import {
   createSurfaceMapping,
@@ -22,9 +23,8 @@ import {
   type AuxGraticule,
   type AuxGraticuleOptions,
 } from './auxSurface';
-import { computeCentralMeridianRaysFromMapping } from './rays';
-import { RADIUS, safeWorldRadius } from '../constants/geometry';
 import type { ProjectionModel } from './projection';
+import { computeCentralMeridianRaysFromMapping } from './rays';
 import type { Vec3 } from './sphereGeometry';
 
 export interface SceneGeometry {
