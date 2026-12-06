@@ -54,9 +54,9 @@
 | S1–S6 | `GeoProjection` вместо самодельного типа; порядок импортов; `OverlayButton` больше не экспортируется; длинная строка разбита; защитные ветки (`catch` в `loadGeoData`, `if (cone)`) задокументированы как страховки; базовый цвет текста — нейтральный `--color-body-text`. |
 | C1–C4 | Комментарии и `docs/specification.md` обновлены под новое поведение (обрезка, кольца, cap конуса, подсказка метрики). |
 
-Проверка после правок: `npm run lint` — чисто, `npm run build` — чисто, `npm run test` — 4229 тестов
+Проверка после правок: `npm run lint` — чисто, `npm run build` — чисто, `npm run test` — 4231 тест
 в 48 файлах, все зелёные (включая новые тесты `figureFraming`, `polylineSegments`,
-`selectFeaturesInLatitudeBand`, кольцевой выборки и ролей).
+`selectFeaturesInLatitudeBand`, кольцевой выборки, обрезки 2D-карты и ролей).
 
 ## Сводка
 

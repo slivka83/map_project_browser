@@ -226,4 +226,55 @@ describe('Map2D', () => {
     expect(useAppStore.getState().detailedMap).toBe(true);
     expect(useAppStore.getState().showBorders).toBe(true);
   });
+
+  it('clips every layer to the region the map is fitted to', () => {
+    const { container } = render(<Map2D />);
+    const clipPath = container.querySelector('clipPath');
+    expect(clipPath).not.toBeNull();
+    expect(clipPath?.getAttribute('id')).toMatch(/^map-clip-/);
+    // The clip outline is a projected polygon; `d` is generated, not hand-made.
+    expect((clipPath?.querySelector('path')?.getAttribute('d') ?? '').length).toBeGreaterThan(0);
+
+    const group = container.querySelector('g[clip-path]');
+    expect(group).not.toBeNull();
+    expect(group?.getAttribute('clip-path')).toBe(`url(#${clipPath?.getAttribute('id')})`);
+    // Land and graticule live inside the clipped group.
+    expect(group?.querySelectorAll('path').length).toBeGreaterThan(1);
+  });
+
+  it('does not draw land that lies entirely outside the fitted band', () => {
+    const farNorth: FeatureCollection = {
+      type: 'FeatureCollection',
+      features: [
+        {
+          type: 'Feature',
+          properties: {},
+          geometry: {
+            type: 'Polygon',
+            coordinates: [
+              [
+                [0, 100],
+                [10, 100],
+                [10, 101],
+                [0, 100],
+              ],
+            ],
+          },
+        },
+      ],
+    };
+    act(() =>
+      useAppStore.setState({
+        geoData: {
+          detailed: { land: farNorth, countries: null },
+          lightweight: { land: farNorth, countries: null },
+        },
+      }),
+    );
+    const { container } = render(<Map2D />);
+    // Only the graticule remains: the out-of-band land ring is dropped before
+    // the projection (it would be invisible anyway).
+    expect(container.querySelectorAll('path[fill="#05050A"]').length).toBe(0);
+    expect(container.querySelector('svg[data-map="true"]')).not.toBeNull();
+  });
 });
