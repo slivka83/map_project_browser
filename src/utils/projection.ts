@@ -153,6 +153,34 @@ export interface ProjectionModel {
   readonly anchorLatitude: number;
 }
 
+/** The part of a model that defines the fitted region. */
+export type FitRegionModel = Pick<
+  ProjectionModel,
+  'params' | 'band' | 'capRadiusDeg'
+>;
+
+/**
+ * Build the membership predicate for the fitted region (a latitude band or a
+ * spherical cap). The band/cap and the tangent point are resolved once, so
+ * hot loops (the distortion metric, the 3D wireframe) can test thousands of
+ * points without re-normalizing the parameters or rebuilding the band.
+ */
+export function createFitPredicate(
+  model: FitRegionModel,
+): (lon: number, lat: number) => boolean {
+  const { band, params } = model;
+  if (band) {
+    const minLat = band.minLat - DEG_EPSILON;
+    const maxLat = band.maxLat + DEG_EPSILON;
+    return (_lon, lat) => lat >= minLat && lat <= maxLat;
+  }
+
+  const capRadius = (model.capRadiusDeg ?? AZIMUTHAL_FIT_CAP_DEG) + DEG_EPSILON;
+  const { lambda0, phiOrigin } = params;
+  return (lon, lat) =>
+    angularDistanceDeg(lon, lat, lambda0, phiOrigin) <= capRadius;
+}
+
 /**
  * Build the model for the given parameters. Inputs are normalized first:
  * direct callers cannot inject NaN or an out-of-range angle and get a broken
@@ -249,6 +277,21 @@ export function fitLatitudeBand(
   const { family, phiOrigin } = normalizeProjectionParams(params);
   if (family === 'azimuthal') return null;
   return latitudeBandFor(family, phiOrigin);
+}
+
+/**
+ * Latitude interval touched by the fitted region: the fitted band for the
+ * band families, or the latitudinal extent `φ₀ ± cap` (clamped to the poles)
+ * of the spherical cap for the azimuthal family. Used to drop geometry that
+ * cannot reach the visible map before it is projected.
+ */
+export function fitLatitudeSpan(params: ProjectionParams): LatitudeBand {
+  const { family, phiOrigin } = normalizeProjectionParams(params);
+  if (family !== 'azimuthal') return latitudeBandFor(family, phiOrigin);
+  return {
+    minLat: Math.max(-90, phiOrigin - AZIMUTHAL_FIT_CAP_DEG),
+    maxLat: Math.min(90, phiOrigin + AZIMUTHAL_FIT_CAP_DEG),
+  };
 }
 
 function makeLatitudeBand({ minLat, maxLat }: LatitudeBand): Polygon {
@@ -362,15 +405,7 @@ export function isInsideFitTarget(
 export function rayLatitudeRange(
   params: ProjectionParams,
 ): LatitudeBand | null {
-  const { family, phiOrigin } = normalizeProjectionParams(params);
-  const range =
-    family === 'azimuthal'
-      ? {
-          minLat: phiOrigin - AZIMUTHAL_FIT_CAP_DEG,
-          maxLat: phiOrigin + AZIMUTHAL_FIT_CAP_DEG,
-        }
-      : latitudeBandFor(family, phiOrigin);
-
+  const range = fitLatitudeSpan(params);
   const minLat = Math.max(-RAY_LAT_MAX, range.minLat);
   const maxLat = Math.min(RAY_LAT_MAX, range.maxLat);
   if (!(minLat < maxLat)) return null;

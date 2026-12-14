@@ -135,4 +135,31 @@ describe('ControlPanel', () => {
     fireEvent.keyDown(group, { key: 'Home' });
     expect(useAppStore.getState().family).toBe('azimuthal');
   });
+
+  it('moves focus to the newly selected family radio on arrow keys', () => {
+    render(<ControlPanel />);
+    const group = screen.getByRole('radiogroup');
+    fireEvent.keyDown(group, { key: 'ArrowRight' });
+    expect(document.activeElement).toBe(
+      screen.getByRole('radio', { name: 'Коническая' }),
+    );
+    fireEvent.keyDown(group, { key: 'ArrowDown' });
+    expect(document.activeElement).toBe(
+      screen.getByRole('radio', { name: 'Азимутальная' }),
+    );
+    fireEvent.keyDown(group, { key: 'ArrowUp' });
+    expect(document.activeElement).toBe(
+      screen.getByRole('radio', { name: 'Коническая' }),
+    );
+  });
+
+  it('does not reset parameters when the active family tab is clicked again', () => {
+    render(<ControlPanel />);
+    fireEvent.change(
+      screen.getByRole('slider', { name: 'Центральный меридиан' }),
+      { target: { value: '60' } },
+    );
+    fireEvent.click(screen.getByRole('radio', { name: 'Цилиндрическая' }));
+    expect(useAppStore.getState().lambda0).toBe(60);
+  });
 });

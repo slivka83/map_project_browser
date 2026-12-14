@@ -16,11 +16,11 @@ export const inactiveTab =
 
 // Square icon button used by overlay toggles and panel actions.
 export const iconBtn =
-  'flex h-9 w-[54px] items-center justify-center rounded border border-neon-blue/50 bg-panel-bg text-neon-blue drop-shadow-[0_0_3px_var(--color-neon-blue-soft)] transition';
+  'flex h-9 w-[54px] items-center justify-center rounded border border-neon-blue/50 bg-panel-bg text-neon-blue drop-shadow-[0_0_3px_var(--color-neon-blue-soft)] transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neon-blue/70';
 
 // Icon-only button (no rectangular backing) — just the neon icon.
 export const iconBtnPlain =
-  'flex h-9 w-9 items-center justify-center text-neon-blue/80 transition hover:text-neon-blue';
+  'flex h-9 w-9 items-center justify-center text-neon-blue/80 transition hover:text-neon-blue focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neon-blue/70';
 
 export const iconGlow = (active: boolean): string =>
   active ? NEON_BLUE_GLOW : `drop-shadow(0 0 4px ${NEON_BLUE_LINE})`;

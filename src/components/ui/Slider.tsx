@@ -39,7 +39,7 @@ export default function Slider({
           aria-label={label}
           aria-valuetext={format(value)}
           onChange={(event) => onChange(Number(event.target.value))}
-          className="h-1 flex-1 accent-neon-blue"
+          className="h-1 flex-1 cursor-pointer accent-neon-blue"
         />
         <span className="w-10 shrink-0 text-right text-[12px] text-neon-blue">
           {format(value)}

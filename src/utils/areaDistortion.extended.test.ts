@@ -165,6 +165,70 @@ describe('areaDistortion extended', () => {
     });
   });
 
+  describe('longitude handling for overridden regions', () => {
+    it('keeps the longitude grid when an azimuthal projection is measured over a band', () => {
+      // An azimuthal projection's area scale depends on longitude, so a
+      // caller overriding the region with a latitude band must still average
+      // around the parallel. Independent reference: dense longitude grid of
+      // the local area scale over that band.
+      const params = makeParams({
+        family: 'azimuthal',
+        distortion: 'conformal',
+        phiOrigin: 45,
+      });
+      const band = { minLat: -10, maxLat: 10 };
+      const actual = computeAreaDistortion(params, { band });
+      expect(actual).not.toBeNull();
+
+      const model = createProjectionModel(params);
+      const nominal = MAP_SCALE * MAP_SCALE;
+      const step = 0.5;
+      const count = Math.ceil((band.maxLat - band.minLat) / step);
+      const stripHeight = (band.maxLat - band.minLat) / count;
+      let numerator = 0;
+      let denominator = 0;
+      for (let index = 0; index < count; index++) {
+        const lat = band.minLat + (index + 0.5) * stripHeight;
+        const weight =
+          Math.sin(degToRad(lat + stripHeight / 2)) -
+          Math.sin(degToRad(lat - stripHeight / 2));
+        for (let lon = -180; lon < 180; lon += 5) {
+          const scale = measureLocalAreaScale(
+            model.projection,
+            lon,
+            lat,
+            0.1,
+          );
+          if (scale == null) continue;
+          numerator += weight * Math.abs(scale / nominal - 1);
+          denominator += weight;
+        }
+      }
+      const expected = (numerator / denominator) * 100;
+      expect(actual as number).toBeCloseTo(expected, 3);
+    });
+
+    it('is exact in longitude for normal-aspect band projections', () => {
+      // A central-meridian sample is representative because the area scale of
+      // cylindrical/conic projections does not depend on longitude.
+      for (const family of ['cylindrical', 'conic'] as const) {
+        const params = makeParams({
+          family,
+          distortion: 'conformal',
+          phiOrigin: family === 'conic' ? 45 : 30,
+        });
+        const model = createProjectionModel(params);
+        const value = computeAreaDistortion(params);
+        expect(value).not.toBeNull();
+        expect(computeAreaDistortion({ ...params, lambda0: 73 })).toBeCloseTo(
+          value as number,
+          8,
+        );
+        expect(model.band).not.toBeNull();
+      }
+    });
+  });
+
   describe('isCellInsideFitTarget', () => {
     it('accepts cells fully inside the cylindrical band', () => {
       expect(isCellInsideFitTarget(makeParams(), 0, 0, 0.1)).toBe(true);

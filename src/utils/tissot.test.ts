@@ -23,6 +23,10 @@ describe('computeTissotCircles', () => {
     expect(computeTissotCircles()).toHaveLength(60);
   });
 
+  it('reuses the cached geographic set between calls', () => {
+    expect(computeTissotCircles()).toBe(computeTissotCircles());
+  });
+
   it('returns real Polygon geometries with finite, non-degenerate rings', () => {
     for (const circle of computeTissotCircles()) {
       expect(circle.type).toBe('Polygon');

@@ -259,9 +259,21 @@ export function selectMapLayers(
   };
 }
 
+// GeoJSON ring/line arrays are immutable once loaded, so their latitude
+// intervals are cached across slider ticks (selectFeaturesInLatitudeBand runs
+// on every deferred parameter change and would otherwise rescan ~80k points
+// of the 50m layer each time). WeakMap keys let discarded datasets be GC'd.
+const latitudeIntervalCache = new WeakMap<
+  readonly unknown[],
+  [number, number] | null
+>();
+
 /** Latitude interval covered by a ring/line, or null without finite points. */
 function latitudeInterval(positions: unknown): [number, number] | null {
   if (!Array.isArray(positions)) return null;
+  const cached = latitudeIntervalCache.get(positions);
+  if (cached !== undefined) return cached;
+
   let min = Number.POSITIVE_INFINITY;
   let max = Number.NEGATIVE_INFINITY;
   for (const point of positions) {
@@ -270,7 +282,10 @@ function latitudeInterval(positions: unknown): [number, number] | null {
     if (lat < min) min = lat;
     if (lat > max) max = lat;
   }
-  return min <= max ? [min, max] : null;
+  const interval: [number, number] | null =
+    min <= max ? [min, max] : null;
+  latitudeIntervalCache.set(positions, interval);
+  return interval;
 }
 
 /** True when a ring/line reaches into the latitude band `[minLat, maxLat]`. */

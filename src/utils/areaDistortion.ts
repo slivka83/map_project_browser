@@ -9,17 +9,19 @@
 //
 // The samples **tile** the fitted region:
 //
-//   * band families (cylinder, cone) — latitude rows in strips of at most half
-//     a degree from edge to edge of the fitted band, times a fixed 5° longitude
-//     grid over the whole parallel (minus the seam cell). The area scale of a
-//     normal-aspect projection depends on latitude alone, so one cell per grid
-//     column is exact in longitude and the row weight is the exact strip area
-//     `Δλ·(sin φ_north − sin φ_south)`;
+//   * band families (cylinder, cone) — latitude strips of at most half a degree
+//     from edge to edge of the fitted band. A normal-aspect projection's area
+//     scale depends on latitude alone, so a single cell on the central meridian
+//     represents the whole strip; its weight is the strip's exact area
+//     `360°·(sin φ_north − sin φ_south)`. (If a caller overrides the region with
+//     a latitude band for an azimuthal projection, the projection itself still
+//     depends on longitude, so that rare case falls back to a 5° longitude
+//     grid.)
 //   * azimuthal family — rings of constant angular distance θ from the tangent
-//     point, in steps of at most half a degree out to the cap's edge. The area
+//     point, in strips of at most half a degree out to the cap's edge. The area
 //     scale of an azimuthal projection depends on θ alone, so one cell per ring
 //     is exact around the ring and the weight is the ring's exact area
-//     `2π·(cos θ_inner − cos θ_outer)`.
+//     `360°·(cos θ_inner − cos θ_outer)`.
 //
 // A weighted mean over such a tiling is a midpoint quadrature of the exact
 // area-weighted mean over the region, so the metric converges to the documented
@@ -37,7 +39,6 @@ import {
   MAP_SCALE,
   clamp,
   degToRad,
-  normalizeLongitude,
   radToDeg,
 } from '../constants/geometry';
 import {
@@ -45,22 +46,21 @@ import {
   type ProjectionParams,
 } from '../domain/projection';
 import {
+  createFitPredicate,
   createProjectionModel,
-  fitLatitudeBand,
-  isInsideNormalizedFitTarget,
   type LatitudeBand,
   type ProjectionModel,
 } from './projection';
 
-const SAMPLE_STEP_DEG = 5;
+const LONGITUDE_SAMPLE_STEP_DEG = 5;
 const SAMPLE_HALF_SIZE_DEG = 0.1;
 /**
- * Latitude rows (band) and rings (cap) tile the fitted region in strips of at
- * most this many degrees. Fine enough that the weighted mean over the samples
- * is an accurate quadrature of the area-weighted mean over the region: the
- * integrand |ratio − 1|·cos φ grows sharply towards the edges of a band like
- * ±85°, and a coarse row grid overstates it (5° rows overshot Mercator by
- * ~26%).
+ * Latitude strips (band) and angular strips (cap) tile the fitted region in
+ * steps of at most this many degrees. Fine enough that the weighted mean over
+ * the samples is an accurate quadrature of the area-weighted mean over the
+ * region: the integrand |ratio − 1|·cos φ grows sharply towards the edges of a
+ * band like ±85°, and a coarse row grid overstates it (5° rows overshot
+ * Mercator by ~26%).
  */
 const SAMPLE_ROW_STEP_DEG = 0.5;
 const NOMINAL_AREA_SCALE = MAP_SCALE * MAP_SCALE;
@@ -134,49 +134,33 @@ export function measureLocalAreaScale(
   return projectedArea / trueArea;
 }
 
-// Cylindrical and conic projections cut at the antimeridian of the rotated
-// sphere (λ₀ + 180), not at the geographic ±180. A quad crossing that cut has
-// corners on opposite sides of the map and would produce a phantom area.
-function isNearProjectionSeam(
-  lon: number,
-  lambda0: number,
-  halfSize: number,
-): boolean {
-  return Math.abs(normalizeLongitude(lon - lambda0)) > 180 - halfSize;
-}
-
 /**
  * A sample cell must lie completely inside the fitted region. Checking only
  * its centre would include a 0.1° strip beyond the ±85° band or beyond the
  * azimuthal cap, contradicting the “same region as the map” definition.
- *
- * `band` is `null` for the azimuthal family, which is fitted to a spherical
- * cap: there the four corners of the cell are checked with the documented
- * fit-target predicate instead.
  */
 function cellFits(
-  normalized: ProjectionParams,
-  band: LatitudeBand | null,
+  model: Pick<ProjectionModel, 'params' | 'band' | 'capRadiusDeg'>,
   lon: number,
   lat: number,
   halfSize: number,
 ): boolean {
-  if (!band) {
-    for (const dLon of [-halfSize, halfSize]) {
-      for (const dLat of [-halfSize, halfSize]) {
-        if (!isInsideNormalizedFitTarget(normalized, lon + dLon, lat + dLat)) {
-          return false;
-        }
-      }
-    }
-    return true;
+  const band = model.band;
+  if (band) {
+    const tolerance = 1e-9;
+    return (
+      lat - halfSize >= band.minLat - tolerance &&
+      lat + halfSize <= band.maxLat + tolerance
+    );
   }
 
-  const tolerance = 1e-9;
-  return (
-    lat - halfSize >= band.minLat - tolerance &&
-    lat + halfSize <= band.maxLat + tolerance
-  );
+  const inside = createFitPredicate(model);
+  for (const dLon of [-halfSize, halfSize]) {
+    for (const dLat of [-halfSize, halfSize]) {
+      if (!inside(lon + dLon, lat + dLat)) return false;
+    }
+  }
+  return true;
 }
 
 export function isCellInsideFitTarget(
@@ -185,14 +169,7 @@ export function isCellInsideFitTarget(
   lat: number,
   halfSize: number,
 ): boolean {
-  const normalized = normalizeProjectionParams(params);
-  return cellFits(
-    normalized,
-    fitLatitudeBand(normalized),
-    lon,
-    lat,
-    halfSize,
-  );
+  return cellFits(createProjectionModel(params), lon, lat, halfSize);
 }
 
 interface SampleStrips {
@@ -231,34 +208,29 @@ export function areaDistortionSampleRings(model: ProjectionModel): number[] {
   return sampleRingsFor(model)?.centres ?? [];
 }
 
-function sampleRowsFor(model: ProjectionModel): SampleStrips | null {
-  const band = model.band;
-  if (!band) return null;
-
-  const range = band.maxLat - band.minLat;
+function tileRange(min: number, max: number): SampleStrips | null {
+  const range = max - min;
   if (!(range > 0)) return null;
 
   const count = Math.max(1, Math.ceil(range / SAMPLE_ROW_STEP_DEG));
   const stripHeight = range / count;
   const centres: number[] = [];
   for (let index = 0; index < count; index++) {
-    centres.push(band.minLat + (index + 0.5) * stripHeight);
+    centres.push(min + (index + 0.5) * stripHeight);
   }
   return { stripHeight, centres };
+}
+
+function sampleRowsFor(model: ProjectionModel): SampleStrips | null {
+  const band = model.band;
+  if (!band) return null;
+  return tileRange(band.minLat, band.maxLat);
 }
 
 function sampleRingsFor(model: ProjectionModel): SampleStrips | null {
   if (model.band) return null;
   const cap = model.capRadiusDeg ?? 0;
-  if (!(cap > 0)) return null;
-
-  const count = Math.max(1, Math.ceil(cap / SAMPLE_ROW_STEP_DEG));
-  const stripHeight = cap / count;
-  const centres: number[] = [];
-  for (let index = 0; index < count; index++) {
-    centres.push((index + 0.5) * stripHeight);
-  }
-  return { stripHeight, centres };
+  return tileRange(0, cap);
 }
 
 /**
@@ -292,6 +264,21 @@ export interface AreaDistortionRegion {
   capRadiusDeg?: number;
 }
 
+function withRegion(
+  base: ProjectionModel,
+  region: AreaDistortionRegion | undefined,
+): ProjectionModel {
+  if (!region) return base;
+  return {
+    ...base,
+    band: 'band' in region ? (region.band ?? null) : base.band,
+    capRadiusDeg:
+      'capRadiusDeg' in region
+        ? (region.capRadiusDeg ?? null)
+        : base.capRadiusDeg,
+  };
+}
+
 /**
  * Area-weighted mean absolute areal distortion (in percent) over the region the
  * map is fitted to.
@@ -318,20 +305,8 @@ export function computeAreaDistortion(
 ): number | null {
   const normalized = normalizeProjectionParams(params);
   const base = createProjectionModel(normalized);
-  const model: ProjectionModel = region
-    ? {
-        ...base,
-        band: 'band' in region ? (region.band ?? null) : base.band,
-        capRadiusDeg:
-          'capRadiusDeg' in region
-            ? (region.capRadiusDeg ?? null)
-            : base.capRadiusDeg,
-      }
-    : base;
+  const model = withRegion(base, region);
   const projection = model.projection;
-
-  // The same predicate the exported helper uses, but with the model's band
-  // resolved once instead of per sample.
   const half = SAMPLE_HALF_SIZE_DEG;
   const band = model.band;
 
@@ -339,7 +314,6 @@ export function computeAreaDistortion(
   let denominator = 0;
 
   const accumulate = (lon: number, lat: number, weight: number): void => {
-    if (!cellFits(normalized, band, lon, lat, half)) return;
     const scale = measureLocalAreaScale(projection, lon, lat, half);
     if (scale == null) return;
     const ratio = scale / NOMINAL_AREA_SCALE;
@@ -352,6 +326,12 @@ export function computeAreaDistortion(
     const rows = sampleRowsFor(model);
     if (!rows) return null;
 
+    // A normal-aspect projection's area scale is independent of longitude, so
+    // one cell on the central meridian is exact for the whole strip. A region
+    // override may ask to measure a latitude band on an azimuthal projection,
+    // whose scale does vary with longitude; keep the 5° longitude grid then.
+    const longitudeInvariant = normalized.family !== 'azimuthal';
+
     for (const lat of rows.centres) {
       const south = lat - rows.stripHeight / 2;
       const north = lat + rows.stripHeight / 2;
@@ -360,15 +340,27 @@ export function computeAreaDistortion(
       if (south < -90 || north > 90) continue;
 
       // Exact spherical area of the strip the row tiles, up to the common
-      // longitude factor: ∫ sin φ dφ = sin φ_north − sin φ_south. Using cos φ
-      // here would only be a first-order approximation of the same weight.
+      // longitude factor: ∫ sin φ dφ = sin φ_north − sin φ_south (times 360°
+      // for the full parallel). Using cos φ would only be first order.
       const stripWeight =
-        Math.sin(degToRad(north)) - Math.sin(degToRad(south));
+        360 * (Math.sin(degToRad(north)) - Math.sin(degToRad(south)));
       if (!(stripWeight > 0)) continue;
 
-      for (let lon = -180; lon < 180; lon += SAMPLE_STEP_DEG) {
-        if (isNearProjectionSeam(lon, normalized.lambda0, half)) continue;
-        accumulate(lon, lat, stripWeight * SAMPLE_STEP_DEG);
+      if (longitudeInvariant) {
+        const lon = normalized.lambda0;
+        if (cellFits(model, lon, lat, half)) accumulate(lon, lat, stripWeight);
+        continue;
+      }
+
+      // Azimuthal projections are continuous at the geographic antimeridian
+      // (their cut is the cap edge, not λ₀ + 180°), so every column is valid.
+      for (let lon = -180; lon < 180; lon += LONGITUDE_SAMPLE_STEP_DEG) {
+        if (!cellFits(model, lon, lat, half)) continue;
+        accumulate(
+          lon,
+          lat,
+          (stripWeight * LONGITUDE_SAMPLE_STEP_DEG) / 360,
+        );
       }
     }
   } else {
@@ -391,6 +383,7 @@ export function computeAreaDistortion(
         normalized.phiOrigin,
         theta,
       );
+      if (!cellFits(model, lon, lat, half)) continue;
       accumulate(lon, lat, ringWeight);
     }
   }

@@ -23,7 +23,6 @@ import type { GeoProjection } from 'd3-geo';
 import {
   AZIMUTHAL_FIT_CAP_DEG,
   AUX_SIZE_MARGIN,
-  DEG_EPSILON,
   MAP_SCALE,
   RADIUS,
   VIEW_CENTER_X,
@@ -35,15 +34,15 @@ import {
 import type { ProjectionParams } from '../domain/projection';
 import { conicStandardParallel, isConicCylinderLimit } from '../domain/parallels';
 import {
-  angularDistanceDeg,
+  createFitPredicate,
   createProjectionModel,
-  type LatitudeBand,
   type ProjectionModel,
 } from './projection';
 import {
   computeCone,
   computeCylinder,
   computeTangentBasis,
+  type ConeParams,
   type Vec3,
 } from './sphereGeometry';
 
@@ -53,17 +52,9 @@ export type AuxSurfaceParams =
       radius: number;
       height: number;
     }
-  | {
+  | (ConeParams & {
       kind: 'cone';
-      /** Absolute standard parallel, radians. */
-      standardParallelRad: number;
-      sign: 1 | -1;
-      apexY: number;
-      baseY: number;
-      height: number;
-      baseRadius: number;
-      tangentY: number;
-    }
+    })
   | {
       kind: 'plane';
       /** Tangency point of the plane with the sphere (world units). */
@@ -122,7 +113,8 @@ function measureMapExtent(
   model: ProjectionModel,
   sphereRadius: number,
 ): { min: number; max: number } {
-  const band = model.band as LatitudeBand;
+  const band = model.band;
+  if (!band) return { min: 0, max: 0 };
   const anchor = projection([model.params.lambda0, model.anchorLatitude]);
   if (
     !anchor ||
@@ -221,19 +213,8 @@ function buildSurface(
       drop,
     );
     // `computeCone` only returns null in the cylinder limit, which
-    // `coneParallel !== null` already excludes; the branch narrows its type.
-    if (cone) {
-      return {
-        kind: 'cone',
-        standardParallelRad: cone.standardParallelRad,
-        sign: cone.sign,
-        apexY: cone.apexY,
-        baseY: cone.baseY,
-        height: cone.height,
-        baseRadius: cone.baseRadius,
-        tangentY: cone.tangentY,
-      };
-    }
+    // `coneParallel !== null` already excludes; the guard narrows its type.
+    if (cone) return { kind: 'cone', ...cone };
   }
 
   const cylinder = computeCylinder(
@@ -311,24 +292,7 @@ export function createSurfaceMapping(
 
   // Precompute the fitted region once; checking thousands of graticule points
   // must not re-normalize the parameters for every sample.
-  const band = model.band;
-  const inside = (lon: number, lat: number): boolean => {
-    if (band) {
-      return (
-        lat >= band.minLat - DEG_EPSILON &&
-        lat <= band.maxLat + DEG_EPSILON
-      );
-    }
-    return (
-      angularDistanceDeg(
-        lon,
-        lat,
-        model.params.lambda0,
-        model.params.phiOrigin,
-      ) <=
-      AZIMUTHAL_FIT_CAP_DEG + DEG_EPSILON
-    );
-  };
+  const inside = createFitPredicate(model);
 
   let toWorld: (lon: number, lat: number) => Vec3 | null;
 

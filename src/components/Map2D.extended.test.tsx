@@ -219,4 +219,46 @@ describe('Map2D extended', () => {
     const { container } = render(<Map2D />);
     expect(container.querySelector('svg[data-map="true"]')).not.toBeNull();
   });
+
+  it('merges all border features into one compound path', () => {
+    const borderFeature = (offset: number) => ({
+      type: 'Feature' as const,
+      properties: {},
+      geometry: {
+        type: 'Polygon' as const,
+        coordinates: [
+          [
+            [offset, 0],
+            [offset, 5],
+            [offset + 5, 0],
+            [offset, 0],
+          ],
+        ],
+      },
+    });
+    act(() =>
+      useAppStore.setState({
+        detailedMap: true,
+        showBorders: true,
+        geoData: {
+          detailed: {
+            land: sampleFc,
+            countries: {
+              type: 'FeatureCollection',
+              features: [borderFeature(0), borderFeature(20), borderFeature(40)],
+            },
+          },
+          lightweight: layers(),
+        },
+      }),
+    );
+    const { container } = render(<Map2D />);
+    // Graticule + land + one compound border path inside the clipped group
+    // (the clipPath outline lives in <defs>).
+    const borderPaths = container.querySelectorAll(
+      'g[clip-path] path[stroke="rgba(0, 229, 255, 0.55)"]',
+    );
+    expect(borderPaths).toHaveLength(1);
+    expect((borderPaths[0].getAttribute('d') ?? '').match(/M/g)?.length).toBe(3);
+  });
 });

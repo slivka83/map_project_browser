@@ -1,10 +1,11 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import { useAppStore } from '../store/useAppStore';
 import { useProjectionParams } from '../store/selectors';
 import {
   NUMERIC_PARAM_RANGES,
   PHI_ORIGIN_RANGES,
   type DistortionModel,
+  type ProjectionFamily,
 } from '../domain/projection';
 import EpsgCatalog from './EpsgCatalog';
 import Dropdown from './Dropdown';
@@ -26,6 +27,11 @@ export default function ControlPanel() {
   const resetParams = useAppStore((s) => s.resetParams);
   const applyPreset = useAppStore((s) => s.applyPreset);
   const closeCatalog = useCallback(() => setCatalogOpen(false), []);
+  const familyButtons = useRef<Array<HTMLButtonElement | null>>([]);
+
+  const selectFamily = (next: ProjectionFamily) => {
+    if (next !== family) setFamily(next);
+  };
 
   return (
     <div className="flex flex-col gap-3.5 px-3 py-3">
@@ -48,18 +54,24 @@ export default function ControlPanel() {
             const next =
               (current + delta + FAMILY_OPTIONS.length) % FAMILY_OPTIONS.length;
             setFamily(FAMILY_OPTIONS[next].value);
+            // Roving tabindex: move focus with selection so the next arrow key
+            // starts from the newly active radio button.
+            familyButtons.current[next]?.focus();
           }}
         >
           {FAMILY_OPTIONS.map((option, index) => (
             <button
               key={option.value}
+              ref={(element) => {
+                familyButtons.current[index] = element;
+              }}
               type="button"
               role="radio"
               title={option.label}
               aria-label={option.label}
               aria-checked={family === option.value}
               tabIndex={family === option.value ? 0 : -1}
-              onClick={() => setFamily(option.value)}
+              onClick={() => selectFamily(option.value)}
               className={`${familyButton} rounded-none border-r border-neon-blue/30 last:border-r-0 ${
                 index > 0 ? '-ml-px' : ''
               } ${family === option.value ? activeTab : inactiveTab}`}

@@ -27,7 +27,6 @@ import {
 import {
   circlePoints,
   coneSphereIntersections,
-  type ConeParams,
   type Vec3,
 } from './sphereGeometry';
 
@@ -220,22 +219,6 @@ export function computeAuxGraticuleFromMapping(
 // Real auxiliary-surface ↔ globe intersections
 // ---------------------------------------------------------------------------
 
-function coneParamsFromSurface(
-  surface: AuxSurfaceParams & { kind: 'cone' },
-): ConeParams {
-  return {
-    standardParallelDeg:
-      surface.sign * radToDeg(surface.standardParallelRad),
-    standardParallelRad: surface.standardParallelRad,
-    sign: surface.sign,
-    apexY: surface.apexY,
-    baseY: surface.baseY,
-    height: surface.height,
-    baseRadius: surface.baseRadius,
-    tangentY: surface.tangentY,
-  };
-}
-
 /**
  * White lines drawn where the auxiliary figure actually meets the sphere, for a
  * surface that was already built: 0, 1 or 2 full circles for a cylinder or a
@@ -280,15 +263,9 @@ export function computeAuxSphereIntersectionsFromSurface(
     // The physical cone is complete: the flat sector's two radial edges are
     // the same antimeridian when rolled up. Every intersection circle is
     // therefore a full circle around the cone, not a sector arc.
-    return coneSphereIntersections(
-      coneParamsFromSurface(surface),
-      sphereRadius,
-    ).map((intersection) =>
-      circlePoints(
-        intersection.radius,
-        intersection.y,
-        RING_SEGMENTS,
-      ),
+    return coneSphereIntersections(surface, sphereRadius).map(
+      (intersection) =>
+        circlePoints(intersection.radius, intersection.y, RING_SEGMENTS),
     );
   }
 

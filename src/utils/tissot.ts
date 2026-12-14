@@ -6,18 +6,26 @@ import type { Polygon } from 'geojson';
 // symmetric over the whole sphere.
 const RADIUS_DEG = 5;
 const STEP_DEG = 30;
+const ROW_COUNT = Math.round(120 / STEP_DEG); // lat = -60 … +60
 
+let cachedCircles: Polygon[] | null = null;
+
+/**
+ * The indicatrices are purely geographic and never depend on the projection,
+ * so the set is built once and reused across overlay toggles and parameter
+ * changes. Projection happens later through `geoPath`.
+ */
 export function computeTissotCircles(): Polygon[] {
-  const circles: Polygon[] = [];
-  const rows = Math.round(120 / STEP_DEG); // lat = -60 … +60
+  if (cachedCircles) return cachedCircles;
 
-  for (let row = 0; row <= rows; row++) {
+  const circles: Polygon[] = [];
+  for (let row = 0; row <= ROW_COUNT; row++) {
     const lat = -60 + row * STEP_DEG;
     const offset = row % 2 === 0 ? 0 : STEP_DEG / 2;
     for (let lon = -180 + offset; lon < 180; lon += STEP_DEG) {
-      const circle = d3Geo.geoCircle().center([lon, lat]).radius(RADIUS_DEG)();
-      circles.push(circle);
+      circles.push(d3Geo.geoCircle().center([lon, lat]).radius(RADIUS_DEG)());
     }
   }
+  cachedCircles = circles;
   return circles;
 }

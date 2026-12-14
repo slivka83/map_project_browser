@@ -58,11 +58,22 @@ export function figureExtent(
     maxY = Math.max(maxY, surface.apexY, surface.baseY);
   } else {
     // The plane is tilted with respect to the camera, so bound it by the
-    // diagonal of its square around the plane's centre.
-    const distance = radius - surface.offset;
+    // diagonal of its square around the plane's centre. Its centre is the
+    // tangency point shifted along the normal by `offset`, which equals
+    // `center - normal·offset` (`surface.center` is the sphere point).
+    const planeCenter: [number, number, number] = [
+      surface.center[0] - surface.normal[0] * surface.offset,
+      surface.center[1] - surface.normal[1] * surface.offset,
+      surface.center[2] - surface.normal[2] * surface.offset,
+    ];
+    const distance = Math.hypot(
+      planeCenter[0],
+      planeCenter[1],
+      planeCenter[2],
+    );
     const bound = Math.hypot(distance, surface.size / Math.SQRT2);
     halfWidth = Math.max(halfWidth, bound);
-    const planeCenterY = surface.normal[1] * distance;
+    const planeCenterY = planeCenter[1];
     minY = Math.min(minY, planeCenterY - bound);
     maxY = Math.max(maxY, planeCenterY + bound);
   }

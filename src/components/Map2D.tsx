@@ -12,7 +12,7 @@ import {
 import { useGeoData, useMapProjectionParams } from '../store/selectors';
 import {
   createProjectionModel,
-  fitLatitudeBand,
+  fitLatitudeSpan,
   fitProjectionToView,
   makeFitTarget,
   type LatitudeBand,
@@ -22,7 +22,6 @@ import { formatDistortion } from '../utils/formatDistortion';
 import { buildGraticule } from '../utils/graticule';
 import { computeTissotCircles } from '../utils/tissot';
 import { useElementSize } from '../hooks/useElementSize';
-import { AZIMUTHAL_FIT_CAP_DEG } from '../constants/geometry';
 import {
   BG,
   GRATICULE,
@@ -106,7 +105,7 @@ function MapStatus() {
         <button
           type="button"
           onClick={() => void loadGeoData()}
-          className="rounded border border-neon-blue/50 px-3 py-1 text-neon-blue transition hover:bg-neon-blue/10"
+          className="rounded border border-neon-blue/50 px-3 py-1 text-neon-blue transition hover:bg-neon-blue/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neon-blue/70"
         >
           Повторить
         </button>
@@ -192,14 +191,10 @@ export default function Map2D() {
   // for an azimuthal map. Rings that cannot reach it are dropped before the
   // projection (they could never be visible, and a polygon around the far pole
   // of a conformal cone makes d3 subdivide an arc to infinity).
-  const visibleLatitudes = useMemo<LatitudeBand>(() => {
-    const band = fitLatitudeBand(deferredParams);
-    if (band) return band;
-    return {
-      minLat: Math.max(-90, deferredParams.phiOrigin - AZIMUTHAL_FIT_CAP_DEG),
-      maxLat: Math.min(90, deferredParams.phiOrigin + AZIMUTHAL_FIT_CAP_DEG),
-    };
-  }, [deferredParams]);
+  const visibleLatitudes = useMemo<LatitudeBand>(
+    () => fitLatitudeSpan(deferredParams),
+    [deferredParams],
+  );
 
   const landSource = useMemo(
     () =>
@@ -238,18 +233,23 @@ export default function Map2D() {
     [mapAvailable, showTissot],
   );
 
-  const landPaths = useMemo(() => {
-    if (!landSource) return [];
+  // One compound `<path>` per layer: every feature has the same fill/stroke,
+  // so merging its subpaths keeps the DOM small (241 border features in the
+  // 50m layer become one node) without changing what is drawn.
+  const landPath = useMemo(() => {
+    if (!landSource) return '';
     return landSource.features
       .map((feature) => pathGenerator(feature) ?? '')
-      .filter((path) => path.length > 0);
+      .filter((path) => path.length > 0)
+      .join(' ');
   }, [landSource, pathGenerator]);
 
-  const borderPaths = useMemo(() => {
-    if (!showBorders || !borderSource) return [];
+  const borderPath = useMemo(() => {
+    if (!showBorders || !borderSource) return '';
     return borderSource.features
       .map((feature) => pathGenerator(feature) ?? '')
-      .filter((path) => path.length > 0);
+      .filter((path) => path.length > 0)
+      .join(' ');
   }, [borderSource, showBorders, pathGenerator]);
 
   const tissotPaths = useMemo(
@@ -286,15 +286,14 @@ export default function Map2D() {
               map then shows exactly the part of the Earth the 3D figure and the
               distortion metric describe. */}
           <g clipPath={`url(#${clipId})`}>
-            {landPaths.map((d, index) => (
+            {landPath && (
               <path
-                key={`land-${index}`}
-                d={d}
+                d={landPath}
                 fill={BG}
                 stroke={NEON_BLUE}
                 strokeWidth={1}
               />
-            ))}
+            )}
             {/* Graticule above the land fill but below the borders/Tissot, so it
                 stays visible over continents instead of being hidden by the
                 opaque land background. */}
@@ -304,15 +303,14 @@ export default function Map2D() {
               stroke={GRATICULE}
               strokeWidth={0.5}
             />
-            {borderPaths.map((d, index) => (
+            {borderPath && (
               <path
-                key={`border-${index}`}
-                d={d}
+                d={borderPath}
                 fill="none"
                 stroke={NEON_BLUE_LINE}
                 strokeWidth={0.6}
               />
-            ))}
+            )}
             {tissotPaths.map((d, index) => (
               <path
                 key={`tissot-${index}`}

@@ -1,7 +1,10 @@
 import { describe, it, expect } from 'vitest';
 import * as d3Geo from 'd3-geo';
 import {
+  createFitPredicate,
+  createProjectionModel,
   fitLatitudeBand,
+  fitLatitudeSpan,
   fitProjectionToView,
   getD3Projection,
   isInsideFitTarget,
@@ -346,6 +349,64 @@ describe('getD3Projection', () => {
     );
     expect(clamped.rotate()).toEqual(expected.rotate());
     expect(clamped([20, 30])).toEqual(expected([20, 30]));
+  });
+});
+
+describe('fitLatitudeSpan and createFitPredicate', () => {
+  it('returns the fitted band for band families and the cap span for azimuthal', () => {
+    expect(fitLatitudeSpan(makeParams())).toEqual({ minLat: -85, maxLat: 85 });
+    expect(
+      fitLatitudeSpan(makeParams({ family: 'conic', phiOrigin: 45 })),
+    ).toEqual({ minLat: -30, maxLat: 85 });
+    expect(
+      fitLatitudeSpan(makeParams({ family: 'conic', phiOrigin: -45 })),
+    ).toEqual({ minLat: -85, maxLat: 30 });
+    expect(
+      fitLatitudeSpan(makeParams({ family: 'azimuthal', phiOrigin: 0 })),
+    ).toEqual({ minLat: -90, maxLat: 90 });
+    expect(
+      fitLatitudeSpan(makeParams({ family: 'azimuthal', phiOrigin: 45 })),
+    ).toEqual({ minLat: -55, maxLat: 90 });
+    expect(
+      fitLatitudeSpan(makeParams({ family: 'azimuthal', phiOrigin: -90 })),
+    ).toEqual({ minLat: -90, maxLat: 10 });
+  });
+
+  it('builds a predicate that agrees with isInsideFitTarget', () => {
+    const cases = [
+      makeParams(),
+      makeParams({ family: 'conic', phiOrigin: -30 }),
+      makeParams({ family: 'azimuthal', lambda0: 30, phiOrigin: 45 }),
+      makeParams({ family: 'azimuthal', phiOrigin: 90 }),
+    ];
+    const points: Array<[number, number]> = [
+      [0, 0],
+      [30, 45],
+      [100, -20],
+      [0, 90],
+      [0, -90],
+      [30, 100],
+      [Number.NaN, 0],
+      [0, Number.NaN],
+    ];
+    for (const params of cases) {
+      const model = createProjectionModel(params);
+      const inside = createFitPredicate(model);
+      for (const [lon, lat] of points) {
+        expect(inside(lon, lat), `${params.family}/${lon}/${lat}`).toBe(
+          isInsideFitTarget(params, lon, lat),
+        );
+      }
+    }
+  });
+
+  it('honours an overridden cap radius in the predicate', () => {
+    const model = createProjectionModel(
+      makeParams({ family: 'azimuthal', phiOrigin: 0 }),
+    );
+    const insideHalfCap = createFitPredicate({ ...model, capRadiusDeg: 50 });
+    expect(insideHalfCap(0, 49)).toBe(true);
+    expect(insideHalfCap(0, 51)).toBe(false);
   });
 });
 
